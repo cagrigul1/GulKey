@@ -8,6 +8,11 @@ final class KeyboardViewController: UIInputViewController {
     private let preferences = UserDefaults.standard
     private let root = UIStackView()
     private let keys = UIStackView()
+    private let preview = UIStackView()
+    private var keyLayout = TurkishKeyboardLayout(width: 390, compactHeight: false)
+    private var keyboardHeight: NSLayoutConstraint?
+    private var toolbarHeight: NSLayoutConstraint?
+    private var previewHeight: NSLayoutConstraint?
     private let languageButton = UIButton(type: .system)
     private let optionsButton = UIButton(type: .system)
     private let pasteControl: UIPasteControl = {
@@ -69,6 +74,16 @@ final class KeyboardViewController: UIInputViewController {
         watchClipboard()
     }
 
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        guard view.bounds.width > 0 else { return }
+        let layout = TurkishKeyboardLayout(width: Double(view.bounds.width),
+                                           compactHeight: traitCollection.verticalSizeClass == .compact)
+        guard layout != keyLayout else { return }
+        keyLayout = layout
+        rebuildKeys()
+    }
+
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         isKeyboardVisible = false
@@ -77,7 +92,7 @@ final class KeyboardViewController: UIInputViewController {
         clearUndo()
         draft = DraftReplacement()
         correctionText = nil
-        show("Çevirmek için yaz veya sohbet kutusunda metni seç.")
+        show("")
     }
 
     private func buildInterface() {
@@ -93,17 +108,20 @@ final class KeyboardViewController: UIInputViewController {
         }
 
         root.axis = .vertical
-        root.spacing = 4
+        root.spacing = CGFloat(TurkishKeyboardLayout.sectionSpacing)
         root.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(root)
-        let keyboardHeight = view.heightAnchor.constraint(equalToConstant: 286)
-        keyboardHeight.priority = .defaultHigh
+        let height = view.heightAnchor.constraint(equalToConstant: CGFloat(keyLayout.height(rowCount: 5, showsPreview: false)))
+        height.priority = .defaultHigh
+        keyboardHeight = height
+        let side = CGFloat(TurkishKeyboardLayout.horizontalInset)
+        let edge = CGFloat(TurkishKeyboardLayout.verticalInset)
         NSLayoutConstraint.activate([
-            keyboardHeight,
-            root.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 5),
-            root.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -5),
-            root.topAnchor.constraint(equalTo: view.topAnchor, constant: 4),
-            root.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -4)
+            height,
+            root.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: side),
+            root.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -side),
+            root.topAnchor.constraint(equalTo: view.topAnchor, constant: edge),
+            root.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -edge)
         ])
 
         let toolbar = UIStackView()
@@ -125,16 +143,23 @@ final class KeyboardViewController: UIInputViewController {
         for control in controls {
             toolbar.addArrangedSubview(control)
         }
-        toolbar.heightAnchor.constraint(equalToConstant: 39).isActive = true
+        let barHeight = toolbar.heightAnchor.constraint(equalToConstant: CGFloat(keyLayout.toolbarHeight))
+        toolbarHeight = barHeight
+        barHeight.isActive = true
         pasteControl.widthAnchor.constraint(equalToConstant: 49).isActive = true
         optionsButton.widthAnchor.constraint(equalToConstant: 40).isActive = true
         languageButton.setContentHuggingPriority(.defaultLow, for: .horizontal)
         translate.setContentHuggingPriority(.defaultHigh, for: .horizontal)
         root.addArrangedSubview(toolbar)
 
-        let preview = UIStackView()
         preview.spacing = 5
-        preview.alignment = .center
+        preview.alignment = .fill
+        preview.isHidden = true
+        preview.clipsToBounds = true
+        let resultHeight = preview.heightAnchor.constraint(equalToConstant: CGFloat(keyLayout.previewHeight))
+        resultHeight.priority = .defaultHigh
+        previewHeight = resultHeight
+        resultHeight.isActive = true
         message.backgroundColor = .tertiarySystemBackground
         message.layer.cornerRadius = 9
         message.font = .preferredFont(forTextStyle: .footnote)
@@ -144,7 +169,6 @@ final class KeyboardViewController: UIInputViewController {
         message.textContainerInset = UIEdgeInsets(top: 5, left: 5, bottom: 5, right: 5)
         message.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         preview.addArrangedSubview(message)
-        message.heightAnchor.constraint(equalToConstant: 40).isActive = true
 
         configure(insertButton, title: "Ekle", style: .tinted())
         insertButton.addAction(UIAction { [weak self] _ in self?.insertClipboardResult() }, for: .touchUpInside)
@@ -156,12 +180,11 @@ final class KeyboardViewController: UIInputViewController {
         root.addArrangedSubview(preview)
 
         keys.axis = .vertical
-        keys.spacing = 4
+        keys.spacing = 0
         keys.distribution = .fillEqually
         root.addArrangedSubview(keys)
 
-        show("Çevirmek için yaz veya sohbet kutusunda metni seç.")
-        updateMenus()
+        show("")
         rebuildKeys()
     }
 
@@ -290,7 +313,7 @@ final class KeyboardViewController: UIInputViewController {
         let characters: [String]
         switch page {
         case .letters:
-            characters = ["qwertyuıopğü", "asdfghjklşi", "zxcvbnmöç"]
+            characters = keyLayout.letterRows
         case .numbers:
             characters = ["1234567890", "-/:;()₺&@“", ".,?!’+%#"]
         case .symbols:
@@ -311,7 +334,8 @@ final class KeyboardViewController: UIInputViewController {
                 let output = uppercase && page == .letters
                     ? value.uppercased(with: Locale(identifier: "tr"))
                     : value
-                row.addArrangedSubview(key(output) { [weak self] in
+                let accentRow = page == .letters && keyLayout.usesTurkishRow && index == 3
+                row.addArrangedSubview(key(output, special: accentRow) { [weak self] in
                     self?.type(output)
                     guard let self, uppercase, page == .letters else { return }
                     uppercase = false
@@ -327,7 +351,7 @@ final class KeyboardViewController: UIInputViewController {
         }
 
         let bottom = UIStackView()
-        bottom.spacing = 4
+        bottom.spacing = 0
         if needsInputModeSwitchKey {
             let globe = key("◎") {}
             globe.configuration?.image = UIImage(systemName: "globe")
@@ -348,14 +372,15 @@ final class KeyboardViewController: UIInputViewController {
         newline.accessibilityLabel = "Yeni satır"
         bottom.addArrangedSubview(newline)
         for case let button as UIButton in bottom.arrangedSubviews where button !== space {
-            button.widthAnchor.constraint(equalToConstant: 46).isActive = true
+            button.widthAnchor.constraint(equalToConstant: CGFloat(keyLayout.specialKeyWidth)).isActive = true
         }
         keys.addArrangedSubview(bottom)
+        updateKeyboardHeight()
     }
 
     private func makeKeyRow() -> UIStackView {
         let row = UIStackView()
-        row.spacing = 3
+        row.spacing = 0
         row.distribution = .fillEqually
         return row
     }
@@ -382,12 +407,33 @@ final class KeyboardViewController: UIInputViewController {
                 : .white
         }
         style.baseForegroundColor = .label
+        style.background.backgroundInsets = NSDirectionalEdgeInsets(top: 2, leading: 2, bottom: 2, trailing: 2)
+        let fontSize = title.count > 1 ? 15 : CGFloat(keyLayout.letterSize)
         style.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
             var outgoing = incoming
-            outgoing.font = .systemFont(ofSize: title.count > 1 ? 13 : 19, weight: .medium)
+            outgoing.font = .systemFont(ofSize: fontSize, weight: .medium)
             return outgoing
         }
         return makeButton(title, style: style, action: action)
+    }
+
+    private func updateKeyboardHeight() {
+        toolbarHeight?.constant = CGFloat(keyLayout.toolbarHeight)
+        previewHeight?.constant = CGFloat(keyLayout.previewHeight)
+        keyboardHeight?.constant = CGFloat(keyLayout.height(rowCount: keys.arrangedSubviews.count,
+                                                            showsPreview: !preview.isHidden))
+    }
+
+    private func updatePreviewVisibility() {
+        let isEmpty = (message.text ?? "").isEmpty && insertButton.isHidden && undoButton.isHidden
+        guard preview.isHidden != isEmpty else { return }
+        preview.isHidden = isEmpty
+        updateKeyboardHeight()
+    }
+
+    private func clearWritingStatus() {
+        guard requestID == nil, clipboardResult == nil, !(message.text ?? "").isEmpty else { return }
+        show("")
     }
 
     private func snapshot() -> DraftSnapshot {
@@ -436,6 +482,7 @@ final class KeyboardViewController: UIInputViewController {
             return
         }
         clearUndo()
+        clearWritingStatus()
         cancelDraftForEdit()
         draft.recordInsertion(text, at: snapshot())
         textDocumentProxy.insertText(text)
@@ -448,6 +495,7 @@ final class KeyboardViewController: UIInputViewController {
             return
         }
         clearUndo()
+        clearWritingStatus()
         cancelDraftForEdit()
         draft.recordDeletion(at: snapshot())
         textDocumentProxy.deleteBackward()
@@ -594,6 +642,7 @@ final class KeyboardViewController: UIInputViewController {
     private func offerUndo(_ action: DraftReplacement.Undo) {
         undo = action
         undoButton.isHidden = false
+        updatePreviewVisibility()
         undoExpiry = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(8)) } catch { return }
             self?.clearUndo()
@@ -605,6 +654,7 @@ final class KeyboardViewController: UIInputViewController {
         undoExpiry?.cancel()
         undoExpiry = nil
         undoButton.isHidden = true
+        updatePreviewVisibility()
     }
 
     private func undoTranslation() {
@@ -642,6 +692,7 @@ final class KeyboardViewController: UIInputViewController {
         message.accessibilityLabel = "Düzeltme metni"
         configure(insertButton, title: "Hatırla", style: .tinted())
         insertButton.isHidden = false
+        updatePreviewVisibility()
     }
 
     private func insertClipboardResult() {
@@ -747,6 +798,7 @@ final class KeyboardViewController: UIInputViewController {
         message.text = text
         message.contentOffset = .zero
         insertButton.isHidden = !insertable
+        updatePreviewVisibility()
         updateMenus()
     }
 }
