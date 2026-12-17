@@ -19,8 +19,12 @@ workflows:
           app_records="$(app-store-connect apps list \
             --bundle-id-identifier "$APP_BUNDLE_ID" --strict-match-identifier --json)"
           app_count="$(printf '%s' "$app_records" | python3 -c 'import json, sys; print(len(json.load(sys.stdin)))')"
-          printf 'GulKey App Store Connect records: %s\n' "$app_count"
-      - name: Archive and export IPA with Apple cloud signing
+          if [[ "$app_count" != 1 ]]; then
+            printf 'Expected one App Store Connect record for %s, found %s\n' "$APP_BUNDLE_ID" "$app_count" >&2
+            exit 1
+          fi
+          printf 'Confirmed the GulKey record in App Store Connect.\n'
+      - name: Archive and upload to TestFlight with Apple cloud signing
         script: |
           set -euo pipefail
           signing_dir="$(mktemp -d)"
@@ -61,6 +65,8 @@ workflows:
 
           /usr/libexec/PlistBuddy -c 'Add :method string app-store-connect' "$export_options"
           /usr/libexec/PlistBuddy -c 'Add :signingStyle string automatic' "$export_options"
+          /usr/libexec/PlistBuddy -c 'Add :destination string upload' "$export_options"
+          /usr/libexec/PlistBuddy -c 'Add :manageAppVersionAndBuildNumber bool false' "$export_options"
           /usr/libexec/PlistBuddy -c "Add :teamID string $APPLE_DEVELOPER_TEAM" "$export_options"
           xcodebuild -exportArchive -archivePath "$PWD/build/ios/GulKey.xcarchive" \
             -exportPath "$PWD/build/ios/ipa" -exportOptionsPlist "$export_options" \
@@ -68,11 +74,6 @@ workflows:
     artifacts:
       - build/ios/ipa/*.ipa
       - /tmp/xcodebuild_logs/*.log
-    publishing:
-      app_store_connect:
-        auth: integration
-        submit_to_testflight: false
-        submit_to_app_store: false
 
   ios-verify:
     name: GulKey - iOS verification
