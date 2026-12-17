@@ -32,8 +32,13 @@ workflows:
           import base64
           import os
           import sys
+          from pathlib import Path
 
           value = os.environ["APP_STORE_CONNECT_PRIVATE_KEY"].strip()
+          if value.startswith("@env:"):
+              value = os.environ[value.removeprefix("@env:")].strip()
+          if value.startswith("@file:"):
+              value = Path(value.removeprefix("@file:")).read_text(encoding="ascii").strip()
           value = value.replace("\\r\\n", "\n").replace("\\n", "\n")
           if not value.startswith("-----BEGIN "):
               value = base64.b64decode("".join(value.split()), validate=True).decode("ascii")
