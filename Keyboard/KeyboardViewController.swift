@@ -48,10 +48,10 @@ final class KeyboardViewController: UIInputViewController {
         Task { [weak self] in
             let supported = await Languages.supported()
             guard let self, !supported.isEmpty else { return }
-            source = supported.first { Languages.matches($0, source) } ?? supported[0]
-            target = supported.first { Languages.matches($0, target) }
-                ?? supported.first { !Languages.matches($0, source) } ?? source
-            readingLanguage = supported.first { Languages.matches($0, readingLanguage) } ?? source
+            source = supported.first { Languages.matches($0, self.source) } ?? supported[0]
+            target = supported.first { Languages.matches($0, self.target) }
+                ?? supported.first { !Languages.matches($0, self.source) } ?? source
+            readingLanguage = supported.first { Languages.matches($0, self.readingLanguage) } ?? source
             if let selected = clipboardSourceLanguage {
                 clipboardSourceLanguage = supported.first { Languages.matches($0, selected) }
             }
@@ -432,14 +432,14 @@ final class KeyboardViewController: UIInputViewController {
         requestID = id
         show("Pano okunuyor…")
         provider.loadObject(ofClass: NSString.self) { [weak self] string, _ in
-            Task { @MainActor in
-                guard let self, requestID == id, isKeyboardVisible else { return }
-                requestID = nil
+            Task { @MainActor [weak self] in
+                guard let self, self.requestID == id, self.isKeyboardVisible else { return }
+                self.requestID = nil
                 guard let string = string as? NSString else {
-                    show("Panoda çevrilecek metin yok.")
+                    self.show("Panoda çevrilecek metin yok.")
                     return
                 }
-                translateClipboard(string as String)
+                self.translateClipboard(string as String)
             }
         }
     }
