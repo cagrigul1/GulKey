@@ -18,13 +18,14 @@ workflows:
       - name: Prepare GulKey App Store signing
         script: |
           set -euo pipefail
-          : "\${CERTIFICATE_PRIVATE_KEY:?The ios_signing group must provide the existing certificate private key}"
+          : "${CERTIFICATE_PRIVATE_KEY:?The ios_signing group must provide the existing certificate private key}"
 
           ensure_bundle_id() {
             local bundle_id="$1"
             local name="$2"
             local count
-            count="$(app-store-connect bundle-ids list --bundle-id-identifier "$bundle_id"               --strict-match-identifier --json | python3 -c 'import json, sys; print(len(json.load(sys.stdin)))')"
+            count="$(app-store-connect bundle-ids list --bundle-id-identifier "$bundle_id" \
+              --strict-match-identifier --json | python3 -c 'import json, sys; print(len(json.load(sys.stdin)))')"
             case "$count" in
               0) app-store-connect bundle-ids create "$bundle_id" --name "$name" ;;
               1) printf 'Bundle ID already registered: %s\n' "$bundle_id" ;;
@@ -43,7 +44,9 @@ workflows:
           chmod 600 "$signing_dir/distribution-key.pem"
 
           for bundle_id in "$APP_BUNDLE_ID" "$KEYBOARD_BUNDLE_ID"; do
-            app-store-connect fetch-signing-files "$bundle_id"               --strict-match-identifier --type IOS_APP_STORE --create               --certificate-key="@file:$signing_dir/distribution-key.pem"
+            app-store-connect fetch-signing-files "$bundle_id" \
+              --strict-match-identifier --type IOS_APP_STORE --create \
+              --certificate-key="@file:$signing_dir/distribution-key.pem"
           done
 
           keychain add-certificates
