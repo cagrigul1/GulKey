@@ -7,57 +7,49 @@ workflows:
       app_store_connect: codemagic-ngfishing
     environment:
       xcode: "26.5"
-      groups:
-        - gulkey_signing
       vars:
+        APPLE_DEVELOPER_TEAM: H5A6Q9MC2Q
         APP_BUNDLE_ID: com.dildendile.translate
-        KEYBOARD_BUNDLE_ID: com.dildendile.translate.keyboard
     scripts:
       - name: Run Swift unit tests
         script: swift test
-      - name: Prepare GulKey App Store signing
+      - name: Check the GulKey App Store Connect record
         script: |
           set -euo pipefail
-          : "${GULKEY_CERTIFICATE_PRIVATE_KEY:?Missing encrypted GulKey signing key}"
-
-          ensure_bundle_id() {
-            local bundle_id="$1"
-            local name="$2"
-            local count
-            count="$(app-store-connect bundle-ids list --bundle-id-identifier "$bundle_id" \
-              --strict-match-identifier --json | python3 -c 'import json, sys; print(len(json.load(sys.stdin)))')"
-            case "$count" in
-              0) app-store-connect bundle-ids create "$bundle_id" --name "$name" ;;
-              1) printf 'Bundle ID already registered: %s\n' "$bundle_id" ;;
-              *) printf 'Ambiguous Bundle ID lookup for %s\n' "$bundle_id" >&2; return 1 ;;
-            esac
-          }
-
-          ensure_bundle_id "$APP_BUNDLE_ID" "GulKey"
-          ensure_bundle_id "$KEYBOARD_BUNDLE_ID" "GulKey Keyboard"
-
-          keychain initialize
-          signing_dir="$(mktemp -d)"
-          trap 'rm -f "$signing_dir/distribution-key.pem"; rmdir "$signing_dir"' EXIT
-          chmod 700 "$signing_dir"
-          printf '%s\n' "$GULKEY_CERTIFICATE_PRIVATE_KEY" | tr -d '\r' > "$signing_dir/distribution-key.pem"
-          chmod 600 "$signing_dir/distribution-key.pem"
-
-          for bundle_id in "$APP_BUNDLE_ID" "$KEYBOARD_BUNDLE_ID"; do
-            app-store-connect fetch-signing-files "$bundle_id" \
-              --strict-match-identifier --type IOS_APP_STORE --create \
-              --certificate-key="@file:$signing_dir/distribution-key.pem"
-          done
-
-          keychain add-certificates
-          xcode-project use-profiles --project GulKey.xcodeproj
-      - name: Archive and export IPA
+          app_records="$(app-store-connect apps list \
+            --bundle-id-identifier "$APP_BUNDLE_ID" --strict-match-identifier --json)"
+          app_count="$(printf '%s' "$app_records" | python3 -c 'import json, sys; print(len(json.load(sys.stdin)))')"
+          printf 'GulKey App Store Connect records: %s\n' "$app_count"
+      - name: Archive and export IPA with Apple cloud signing
         script: |
-          set -eu
-          xcode-project build-ipa \
-            --project GulKey.xcodeproj \
-            --scheme GulKey \
-            --archive-xcargs "CURRENT_PROJECT_VERSION=${PROJECT_BUILD_NUMBER:?}"
+          set -euo pipefail
+          signing_dir="$(mktemp -d)"
+          api_key_path="$signing_dir/AuthKey.p8"
+          export_options="$signing_dir/export-options.plist"
+          trap 'rm -f "$api_key_path" "$export_options"; rmdir "$signing_dir"' EXIT
+          umask 077
+          printf '%s\n' "$APP_STORE_CONNECT_PRIVATE_KEY" | tr -d '\r' > "$api_key_path"
+
+          auth=(
+            -allowProvisioningUpdates
+            -authenticationKeyPath "$api_key_path"
+            -authenticationKeyID "$APP_STORE_CONNECT_KEY_IDENTIFIER"
+            -authenticationKeyIssuerID "$APP_STORE_CONNECT_ISSUER_ID"
+          )
+          mkdir -p build/ios/ipa
+          xcodebuild archive -project GulKey.xcodeproj -scheme GulKey \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -archivePath "$PWD/build/ios/GulKey.xcarchive" \
+            CODE_SIGN_STYLE=Automatic DEVELOPMENT_TEAM="$APPLE_DEVELOPER_TEAM" \
+            CURRENT_PROJECT_VERSION="$PROJECT_BUILD_NUMBER" \
+            "${auth[@]}"
+
+          /usr/libexec/PlistBuddy -c 'Add :method string app-store-connect' "$export_options"
+          /usr/libexec/PlistBuddy -c 'Add :signingStyle string automatic' "$export_options"
+          /usr/libexec/PlistBuddy -c "Add :teamID string $APPLE_DEVELOPER_TEAM" "$export_options"
+          xcodebuild -exportArchive -archivePath "$PWD/build/ios/GulKey.xcarchive" \
+            -exportPath "$PWD/build/ios/ipa" -exportOptionsPlist "$export_options" \
+            "${auth[@]}"
     artifacts:
       - build/ios/ipa/*.ipa
       - /tmp/xcodebuild_logs/*.log
