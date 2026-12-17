@@ -1,6 +1,6 @@
 workflows:
-  ios-testflight:
-    name: GulKey - TestFlight
+  ios-adhoc:
+    name: GulKey - Ad Hoc
     instance_type: mac_mini_m2
     max_build_duration: 30
     integrations:
@@ -15,7 +15,7 @@ workflows:
     scripts:
       - name: Run Swift unit tests
         script: swift test
-      - name: Prepare GulKey App Store signing
+      - name: Prepare GulKey Ad Hoc signing
         script: |
           set -euo pipefail
           : "${GULKEY_CERTIFICATE_PRIVATE_KEY:?Missing encrypted GulKey signing key}"
@@ -43,11 +43,27 @@ workflows:
           printf '%s\n' "$GULKEY_CERTIFICATE_PRIVATE_KEY" | tr -d '\r' > "$signing_dir/distribution-key.pem"
           chmod 600 "$signing_dir/distribution-key.pem"
 
-          for bundle_id in "$APP_BUNDLE_ID" "$KEYBOARD_BUNDLE_ID"; do
-            app-store-connect fetch-signing-files "$bundle_id" \
-              --strict-match-identifier --type IOS_APP_STORE --create \
+          signing_log="$signing_dir/fetch-signing-files.log"
+          trap 'rm -f "$signing_dir/distribution-key.pem" "$signing_log"; rmdir "$signing_dir"' EXIT
+
+          fetch_adhoc_signing() {
+            app-store-connect fetch-signing-files "$1" \
+              --strict-match-identifier --type IOS_APP_ADHOC --create \
               --certificate-key="@file:$signing_dir/distribution-key.pem"
-          done
+          }
+
+          if ! fetch_adhoc_signing "$APP_BUNDLE_ID" > "$signing_log" 2>&1; then
+            cat "$signing_log"
+            if ! grep -Fqi 'already have a current Distribution certificate or a pending certificate request' "$signing_log"; then
+              exit 1
+            fi
+            app-store-connect certificates create --type IOS_DISTRIBUTION \
+              --certificate-key="@file:$signing_dir/distribution-key.pem"
+            fetch_adhoc_signing "$APP_BUNDLE_ID"
+          else
+            cat "$signing_log"
+          fi
+          fetch_adhoc_signing "$KEYBOARD_BUNDLE_ID"
 
           keychain add-certificates
           xcode-project use-profiles --project GulKey.xcodeproj
@@ -61,12 +77,6 @@ workflows:
     artifacts:
       - build/ios/ipa/*.ipa
       - /tmp/xcodebuild_logs/*.log
-    publishing:
-      app_store_connect:
-        auth: integration
-        submit_to_testflight: false
-        submit_to_app_store: false
-
   ios-verify:
     name: GulKey - iOS verification
     instance_type: mac_mini_m2
