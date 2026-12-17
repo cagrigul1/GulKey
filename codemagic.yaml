@@ -24,11 +24,21 @@ workflows:
         script: |
           set -euo pipefail
           signing_dir="$(mktemp -d)"
-          api_key_path="$signing_dir/AuthKey.p8"
+          api_key_path="$signing_dir/AuthKey_$APP_STORE_CONNECT_KEY_IDENTIFIER.p8"
           export_options="$signing_dir/export-options.plist"
           trap 'rm -f "$api_key_path" "$export_options"; rmdir "$signing_dir"' EXIT
           umask 077
-          printf '%s\n' "$APP_STORE_CONNECT_PRIVATE_KEY" | tr -d '\r' > "$api_key_path"
+          python3 - <<'PY' | openssl pkcs8 -topk8 -nocrypt -out "$api_key_path"
+          import base64
+          import os
+          import sys
+
+          value = os.environ["APP_STORE_CONNECT_PRIVATE_KEY"].strip()
+          value = value.replace("\\r\\n", "\n").replace("\\n", "\n")
+          if not value.startswith("-----BEGIN "):
+              value = base64.b64decode("".join(value.split()), validate=True).decode("ascii")
+          sys.stdout.write(value.strip() + "\n")
+          PY
 
           auth=(
             -allowProvisioningUpdates
