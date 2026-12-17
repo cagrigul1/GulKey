@@ -7,7 +7,7 @@ import XCTest
 
 final class CloudTranslationTests: XCTestCase {
     func testTimingEncodesOnlyOperationDurationAndOutcome() throws {
-        let sample = TranslationTiming(channel: .automaticClipboard, outcome: .succeeded, elapsed: .milliseconds(1450))
+        let sample = TranslationTiming(channel: .automaticClipboard, outcome: .succeeded, startedAt: 0, endedAt: 1_450_000_000)
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(sample)) as? [String: Any])
         XCTAssertEqual(Set(json.keys), ["channel", "outcome", "milliseconds"])
         XCTAssertEqual(json["channel"] as? String, "automaticClipboard")
@@ -16,10 +16,10 @@ final class CloudTranslationTests: XCTestCase {
     }
 
     func testTimingHistoryIsBoundedAndAverageExcludesFailedAndCancelledRequests() {
-        let success = TranslationTiming(channel: .keyboard, outcome: .succeeded, elapsed: .milliseconds(450))
-        let second = TranslationTiming(channel: .clipboard, outcome: .succeeded, elapsed: .milliseconds(550))
-        let failed = TranslationTiming(channel: .application, outcome: .failed, elapsed: .seconds(10))
-        let cancelled = TranslationTiming(channel: .keyboard, outcome: .cancelled, elapsed: .milliseconds(20))
+        let success = TranslationTiming(channel: .keyboard, outcome: .succeeded, startedAt: 0, endedAt: 450_000_000)
+        let second = TranslationTiming(channel: .clipboard, outcome: .succeeded, startedAt: 0, endedAt: 550_000_000)
+        let failed = TranslationTiming(channel: .application, outcome: .failed, startedAt: 0, endedAt: 10_000_000_000)
+        let cancelled = TranslationTiming(channel: .keyboard, outcome: .cancelled, startedAt: 0, endedAt: 20_000_000)
         XCTAssertEqual(TranslationTiming.averageSuccessful(in: [success, failed, second, cancelled]), 500)
         XCTAssertNil(TranslationTiming.averageSuccessful(in: [failed, cancelled]))
         let history = TranslationTiming.recording(success, in: Array(repeating: failed, count: 40))

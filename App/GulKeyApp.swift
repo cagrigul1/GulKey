@@ -18,7 +18,7 @@ private struct SetupView: View {
     @State private var pending: Task<Void, Never>?
     @State private var automaticClipboard = false
     @State private var timings: [TranslationTiming] = []
-    @State private var timingStart: ContinuousClock.Instant?
+    @State private var timingStart: UInt64?
     @State private var confirmSharing = false
     @State private var sendingFeedback = false
     @State private var sharedFeedback = false
@@ -113,7 +113,7 @@ private struct SetupView: View {
         let from = source
         let to = target
         reset()
-        timingStart = .now
+        timingStart = TranslationTiming.now
         pending = Task {
             do {
                 let result = try await translateMessage(text, from: from, to: to, allowsCloudAccess: true)
@@ -148,7 +148,7 @@ private struct SetupView: View {
         guard let timingStart else { return }
         self.timingStart = nil
         TranslationPreferences.recordTiming(.init(channel: .application, outcome: outcome,
-                                                   elapsed: timingStart.duration(to: .now)))
+                                                   startedAt: timingStart))
         refreshTimings()
     }
 

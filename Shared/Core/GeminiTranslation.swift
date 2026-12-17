@@ -1,3 +1,4 @@
+import Dispatch
 import Foundation
 #if canImport(FoundationNetworking)
 import FoundationNetworking
@@ -147,12 +148,13 @@ struct TranslationTiming: Codable, Equatable, Sendable {
     let outcome: Outcome
     let milliseconds: Int
 
-    init(channel: Channel, outcome: Outcome, elapsed: Duration) {
+    static var now: UInt64 { DispatchTime.now().uptimeNanoseconds }
+
+    init(channel: Channel, outcome: Outcome, startedAt: UInt64, endedAt: UInt64 = Self.now) {
         self.channel = channel
         self.outcome = outcome
-        let duration = min(max(elapsed, .zero), .seconds(60))
-        self.milliseconds = Int(duration.components.seconds) * 1000
-            + Int(duration.components.attoseconds / 1_000_000_000_000_000)
+        let duration = endedAt >= startedAt ? endedAt - startedAt : 0
+        self.milliseconds = Int(min(duration / 1_000_000, 60_000))
     }
 
     static func recording(_ sample: Self, in history: [Self]) -> [Self] {

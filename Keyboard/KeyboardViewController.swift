@@ -35,7 +35,7 @@ final class KeyboardViewController: UIInputViewController {
     private var clipboardDocument: UUID?
     private var undo: DraftReplacement.Undo?
     private var undoExpiry: Task<Void, Never>?
-    private var timing: (channel: TranslationTiming.Channel, started: ContinuousClock.Instant)?
+    private var timing: (channel: TranslationTiming.Channel, started: UInt64)?
     private var clipboardTask: Task<Void, Never>?
     private var translationTask: Task<Void, Never>?
     private var requestID: UUID?
@@ -681,7 +681,7 @@ final class KeyboardViewController: UIInputViewController {
         pendingDraft = draftPlan
         activeAutomaticTicket = automatic
         timing = (draftPlan != nil ? .keyboard : automatic == nil ? .clipboard : .automaticClipboard,
-                  ContinuousClock.now)
+                  TranslationTiming.now)
         let document = textDocumentProxy.documentIdentifier
         let from = draftPlan == nil ? inputLanguage : source
         let to = outputLanguage ?? target
@@ -728,7 +728,7 @@ final class KeyboardViewController: UIInputViewController {
         if let timing {
             self.timing = nil
             TranslationPreferences.recordTiming(.init(channel: timing.channel, outcome: outcome,
-                                                       elapsed: timing.started.duration(to: .now)))
+                                                       startedAt: timing.started))
         }
     }
 
