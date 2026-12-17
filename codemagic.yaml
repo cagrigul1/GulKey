@@ -4,17 +4,50 @@ workflows:
     instance_type: mac_mini_m2
     max_build_duration: 30
     integrations:
-      app_store_connect: DildenDile
+      app_store_connect: codemagic-ngfishing
     environment:
       xcode: "26.5"
-      ios_signing:
-        distribution_type: app_store
-        bundle_identifier: com.dildendile.translate
+      groups:
+        - ios_signing
+      vars:
+        APP_BUNDLE_ID: com.dildendile.translate
+        KEYBOARD_BUNDLE_ID: com.dildendile.translate.keyboard
     scripts:
       - name: Run Swift unit tests
         script: swift test
-      - name: Apply App Store signing profiles
-        script: xcode-project use-profiles
+      - name: Prepare GulKey App Store signing
+        script: |
+          set -euo pipefail
+          : "\${CERTIFICATE_PRIVATE_KEY:?The ios_signing group must provide the existing certificate private key}"
+
+          ensure_bundle_id() {
+            local bundle_id="$1"
+            local name="$2"
+            local count
+            count="$(app-store-connect bundle-ids list --bundle-id-identifier "$bundle_id"               --strict-match-identifier --json | python3 -c 'import json, sys; print(len(json.load(sys.stdin)))')"
+            case "$count" in
+              0) app-store-connect bundle-ids create "$bundle_id" --name "$name" ;;
+              1) printf 'Bundle ID already registered: %s\n' "$bundle_id" ;;
+              *) printf 'Ambiguous Bundle ID lookup for %s\n' "$bundle_id" >&2; return 1 ;;
+            esac
+          }
+
+          ensure_bundle_id "$APP_BUNDLE_ID" "GulKey"
+          ensure_bundle_id "$KEYBOARD_BUNDLE_ID" "GulKey Keyboard"
+
+          keychain initialize
+          signing_dir="$(mktemp -d)"
+          trap 'rm -f "$signing_dir/distribution-key.pem"; rmdir "$signing_dir"' EXIT
+          chmod 700 "$signing_dir"
+          printf '%s\n' "$CERTIFICATE_PRIVATE_KEY" | tr -d '\r' > "$signing_dir/distribution-key.pem"
+          chmod 600 "$signing_dir/distribution-key.pem"
+
+          for bundle_id in "$APP_BUNDLE_ID" "$KEYBOARD_BUNDLE_ID"; do
+            app-store-connect fetch-signing-files "$bundle_id"               --strict-match-identifier --type IOS_APP_STORE --create               --certificate-key="@file:$signing_dir/distribution-key.pem"
+          done
+
+          keychain add-certificates
+          xcode-project use-profiles --project GulKey.xcodeproj
       - name: Archive and export IPA
         script: |
           set -eu
