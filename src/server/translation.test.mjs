@@ -52,3 +52,38 @@ test('reuses an exact approved correction online without regenerating it', async
     env, () => assert.fail('an exact correction should not invoke the model'));
   assert.deepEqual(await response.json(), { translation: 'How’s it going?', sourceLanguage: 'tr' });
 });
+
+test('uses Flash-Lite 3.1 first for common pairs and 3.5 when it returns a temporary error', async () => {
+  const models = [];
+  const response = await translate(request(input), env, async (url) => {
+    const model = url.split('/').at(-1).split(':')[0];
+    models.push(model);
+    if (models.length === 1) return new Response('', { status: 503 });
+    return answer({ translation: 'How are you?', sourceLanguage: 'tr' });
+  });
+  assert.deepEqual(models, ['gemini-3.1-flash-lite', 'gemini-3.5-flash-lite']);
+  assert.equal(response.headers.get('x-gulkey-model'), 'gemini-3.5-flash-lite');
+});
+
+test('starts only one backup for a slow model and cancels the losing request', async () => {
+  let primaryAborted = false;
+  const models = [];
+  const response = await translate(request(input), env, (url, {signal}) => {
+    const model = url.split('/').at(-1).split(':')[0];
+    models.push(model);
+    if (models.length > 1) return answer({ translation: 'How are you?', sourceLanguage: 'tr' });
+    return new Promise((resolve, reject) => signal.addEventListener('abort', () => {
+      primaryAborted = true;
+      reject(new DOMException('aborted', 'AbortError'));
+    }, { once: true }));
+  }, { hedgeMs: 5, deadlineMs: 1000 });
+  assert.equal(response.status, 200);
+  assert.equal(models.length, 2);
+  assert.equal(primaryAborted, true);
+});
+
+test('keeps the total deadline when neither provider attempt responds', async () => {
+  const response = await translate(request(input), env, () => new Promise(() => {}),
+    { hedgeMs: 5, deadlineMs: 20 });
+  assert.equal(response.status, 503);
+});

@@ -19,3 +19,19 @@ Expo EAS üzerinde `GulKey iOS preview` iş akışını `destination=internal` i
 `swift test` taslak koruması, dil yönleri ve kişisel düzeltmeleri sınar. `node --test src/server/translation.test.mjs` sunucu sınırlarını ve sağlayıcı yanıtlarının nasıl işlendiğini doğrular.
 
 Sunucu Expo Hosting’de çalışır. Gemini anahtarı sunucu ortamında kalır. Kayıtlı cihazlara yönelik Ad Hoc önizleme, Expo’nun `preview` ortamından sağlanan ayrı bir erişim kimliği kullanır. Bu kimlik herkese açık dağıtım için oturum açma mekanizmasının yerini tutmaz. Kullanıcı düzeltmeleri cihazda saklanır. Çeviri sırasında yalnızca ilgili kişisel örnekler gönderilir ve model eğitimine otomatik olarak eklenmez.
+
+## Hız ve kalite denetimi
+
+Türkçe, İngilizce ve Rusça arasındaki bilinen dil çiftleri hızlı modelle başlar. Diğer çiftlerde ve otomatik dil algılamasında 3.5 Flash-Lite önceliklidir. İlk model gecikirse veya geçici hata verirse bir yedek istek açılabilir. İki modelin de toplam süresi sınırlıdır. Model döndüğünde klavye başarısız bir istekte taslağı korur.
+
+GulKey’de **Kalite incelemesine gönder** düğmesi yalnızca seçtiğin kaynak mesajı, ilk çeviriyi ve düzeltmeni paylaşır. Neon PostgreSQL kaydı tutar. Expo, yanıtın ardından modelin ön incelemesini başlatır. Yapay zekâ değerlendirmesinden geçen bir kayıt ancak insan onayından sonra ortak örnekler arasına girer.
+
+- `pwsh -File db/review.ps1 -Action list` incelenmiş kayıtları gösterir.
+- `pwsh -File db/review.ps1 -Action approve -Id <kayıt-id>` seçilen düzeltmeyi onaylar.
+- `pwsh -File db/review.ps1 -Action reject -Id <kayıt-id>` seçilen düzeltmeyi reddeder.
+- `pwsh -File db/review.ps1 -Action review` bekleyen bir incelemeyi tekrar başlatır.
+- `pwsh -File db/review.ps1 -Action export` yalnızca onaylanan örnekleri verir.
+
+İnceleme anahtarı uygulama paketine girmez. Onaylı örnekler sunucunun arka planda yenilediği kısa ömürlü önbellekten alınır. Veritabanı erişimi normal çeviri isteğinin yanıtına eklenmez. Bu akış modele onaylı örnekler verir. Model ağırlıklarını değiştiren bir eğitim işi ayrı yürütülür.
+
+`node db/verify-feedback.mjs` doğrulamayı `GULKEY_TEST_DATABASE_URL` ile ayrı bir Neon dalında çalıştırır.

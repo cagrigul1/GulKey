@@ -6,7 +6,7 @@ const languageNames = {
 };
 const encoder = new TextEncoder();
 
-async function authorized(value, secret) {
+export async function authorized(value, secret) {
   if (!value || !secret || value.length > 150) return false;
   const [actual, expected] = await Promise.all(
     [value, 'Bearer ' + secret].map((text) => crypto.subtle.digest('SHA-256', encoder.encode(text)))
@@ -18,11 +18,11 @@ async function authorized(value, secret) {
   return mismatch === 0;
 }
 
-function json(body, status = 200) {
+export function json(body, status = 200) {
   return Response.json(body, { status, headers: { 'cache-control': 'no-store' } });
 }
 
-async function readRequest(request) {
+export async function readRequest(request) {
   if (!request.headers.get('content-type')?.toLowerCase().startsWith('application/json')) {
     return null;
   }
@@ -48,7 +48,7 @@ async function readRequest(request) {
   }
 }
 
-export async function translate(request, env, fetchProvider = fetch) {
+export async function translate(request, env, fetchProvider = fetch, timing = {}) {
   if (!(await authorized(request.headers.get('authorization'), env.GULKEY_PREVIEW_TOKEN))) {
     return json({ error: 'unauthorized' }, 401);
   }
@@ -82,47 +82,103 @@ export async function translate(request, env, fetchProvider = fetch) {
     to: languageNames[to],
     supportedSourceLanguages: languageNames,
     text,
-    preferences,
+    preferences: [...preferences, ...(timing.examples?.(text, from, to) ?? [])].slice(0, 3),
   };
-  try {
-    const response = await fetchProvider(
-      'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent',
-      {
-        method: 'POST',
-        signal: AbortSignal.timeout(12000),
-        headers: { 'content-type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: rule }] },
-          contents: [{ parts: [{ text: JSON.stringify(data) }] }],
-          generationConfig: {
-            maxOutputTokens: 3500,
-            thinkingConfig: { thinkingLevel: 'MINIMAL' },
-            responseMimeType: 'application/json',
-            responseSchema: {
-              type: 'OBJECT', required: ['translation', 'sourceLanguage'],
-              properties: {
-                translation: { type: 'STRING' },
-                sourceLanguage: { type: 'STRING', enum: [...codes, 'unknown'] },
-              },
-            },
-          },
-        }),
+  const fast = ['tr', 'en', 'ru'];
+  const primary = fast.includes(from) && fast.includes(to) ? 'gemini-3.1-flash-lite' : 'gemini-3.5-flash-lite';
+  const backup = primary === 'gemini-3.1-flash-lite' ? 'gemini-3.5-flash-lite' : 'gemini-3.1-flash-lite';
+  const config = JSON.stringify({
+    systemInstruction: { parts: [{ text: rule }] },
+    contents: [{ parts: [{ text: JSON.stringify(data) }] }],
+    generationConfig: {
+      maxOutputTokens: Math.min(3500, Math.max(160, text.length * 5)),
+      thinkingConfig: { thinkingLevel: 'MINIMAL' },
+      responseMimeType: 'application/json',
+      responseSchema: {
+        type: 'OBJECT', required: ['translation', 'sourceLanguage'],
+        properties: {
+          translation: { type: 'STRING' },
+          sourceLanguage: { type: 'STRING', enum: [...codes, 'unknown'] },
+        },
+      },
+    },
+  });
+
+  async function attempt(model, signal) {
+    try {
+      const response = await fetchProvider(
+        'https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent', {
+          method: 'POST',
+          signal,
+          headers: { 'content-type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY },
+          body: config,
+        }
+      );
+      if (!response.ok) {
+        await response.body?.cancel();
+        return { status: response.status === 429 ? 429 : 503, terminal: [400, 401, 403].includes(response.status) };
       }
-    );
-    if (!response.ok) return json({ error: 'unavailable' }, response.status === 429 ? 429 : 503);
-    const candidate = (await response.json()).candidates?.[0];
-    if (candidate?.finishReason !== 'STOP') return json({ error: 'incomplete' }, 502);
-    const raw = candidate.content?.parts?.find((part) => !part.thought && typeof part.text === 'string')?.text;
-    const result = JSON.parse(raw ?? '');
-    if (from === 'auto' && result.sourceLanguage === 'unknown') return json({ error: 'unknown_language' }, 422);
-    if (!codes.includes(result.sourceLanguage) || typeof result.translation !== 'string' || !result.translation.trim()) {
-      return json({ error: 'incomplete' }, 502);
+      const payload = await response.json();
+      const candidate = payload.candidates?.[0];
+      if (payload.promptFeedback?.blockReason || ['SAFETY', 'PROHIBITED_CONTENT', 'BLOCKLIST'].includes(candidate?.finishReason)) {
+        return { status: 403, terminal: true };
+      }
+      if (candidate?.finishReason !== 'STOP') return { status: 502 };
+      const raw = candidate.content?.parts?.find((part) => !part.thought && typeof part.text === 'string')?.text;
+      const result = JSON.parse(raw ?? '');
+      if (from === 'auto' && result.sourceLanguage === 'unknown') return { status: 422 };
+      if (!codes.includes(result.sourceLanguage) || typeof result.translation !== 'string' || !result.translation.trim()) {
+        return { status: 502 };
+      }
+      return { status: 200, body: {
+        translation: result.translation.trim(), sourceLanguage: from === 'auto' ? result.sourceLanguage : from,
+      } };
+    } catch {
+      return { status: 503 };
     }
-    return json({
-      translation: result.translation.trim(),
-      sourceLanguage: from === 'auto' ? result.sourceLanguage : from,
-    });
-  } catch {
-    return json({ error: 'unavailable' }, 503);
+  }
+
+  const controllers = [new AbortController(), new AbortController()];
+  const attempts = new Map();
+  const start = performance.now();
+  const begin = (index, model) => attempts.set(index,
+    attempt(model, AbortSignal.any([request.signal, controllers[index].signal])).then(result => ({ index, model, result }))
+  );
+  let startBackup;
+  let deadline;
+  const delay = new Promise(resolve => { startBackup = setTimeout(() => resolve({ hedge: true }), timing.hedgeMs ?? 1750); });
+  const cap = new Promise(resolve => { deadline = setTimeout(() => resolve({ timeout: true }), timing.deadlineMs ?? 6500); });
+  let backupStarted = false;
+  const errors = [];
+  begin(0, primary);
+  try {
+    while (attempts.size) {
+      const event = await Promise.race([...attempts.values(), cap, ...(backupStarted ? [] : [delay])]);
+      if (event.timeout) break;
+      if (event.hedge) {
+        backupStarted = true;
+        begin(1, backup);
+        continue;
+      }
+      attempts.delete(event.index);
+      if (event.result.status === 200) {
+        const response = json(event.result.body);
+        response.headers.set('server-timing', 'gulkey;dur=' + Math.round(performance.now() - start));
+        response.headers.set('x-gulkey-model', event.model);
+        return response;
+      }
+      if (event.result.terminal) return json({ error: 'unavailable' }, event.result.status);
+      errors.push(event.result.status);
+      if (!backupStarted) {
+        backupStarted = true;
+        begin(1, backup);
+      }
+    }
+    const status = errors.includes(422) ? 422 : errors.includes(429) ? 429 : errors.includes(502) ? 502 : 503;
+    return json({ error: status === 422 ? 'unknown_language' : status === 502 ? 'incomplete' : 'unavailable' }, status);
+  } finally {
+    clearTimeout(startBackup);
+    clearTimeout(deadline);
+    controllers.forEach(controller => controller.abort());
   }
 }

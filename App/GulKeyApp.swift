@@ -16,6 +16,9 @@ private struct SetupView: View {
     @State private var status: String?
     @State private var pending: Task<Void, Never>?
     @State private var automaticClipboard = false
+    @State private var confirmSharing = false
+    @State private var sendingFeedback = false
+    @State private var sharedFeedback = false
 
     var body: some View {
         NavigationStack {
@@ -33,8 +36,12 @@ private struct SetupView: View {
                         .disabled(pending != nil || input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     if response != nil {
                         TextField("Çeviri", text: $correction, axis: .vertical).lineLimit(2...5)
+                            .onChange(of: correction) { _, _ in sharedFeedback = false }
                         Button("Tercihimi hatırla", action: saveCorrection)
                             .disabled(correction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        Button("Kalite incelemesine gönder") { confirmSharing = true }
+                            .disabled(sendingFeedback || sharedFeedback || correction == response?.translation ||
+                                      correction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                     if let status { Text(status).foregroundStyle(.secondary) }
                 } header: {
@@ -55,6 +62,12 @@ private struct SetupView: View {
                 }
             }
             .navigationTitle("GulKey")
+            .confirmationDialog("Düzeltmeyi paylaş", isPresented: $confirmSharing, titleVisibility: .visible) {
+                Button("Bu örneği gönder", action: shareCorrection)
+                Button("Vazgeç", role: .cancel) {}
+            } message: {
+                Text("Bu mesaj, ilk çeviri ve düzeltmen kalite incelemesi için gönderilecek. Başka mesajlar paylaşılmaz.")
+            }
             .task { automaticClipboard = TranslationPreferences.automaticClipboard }
             .onChange(of: input) { _, _ in reset() }
             .onChange(of: source) { _, _ in reset() }
@@ -94,6 +107,28 @@ private struct SetupView: View {
         status = nil
         response = nil
         correction = ""
+        sharedFeedback = false
+    }
+
+    private func shareCorrection() {
+        guard let response, !sendingFeedback else { return }
+        let correctionText = correction.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !correctionText.isEmpty, correctionText != response.translation else { return }
+        let sent = TranslationCorrection(from: response.sourceLanguage, to: Languages.code(target),
+                                         source: input, translation: correctionText)
+        sendingFeedback = true
+        Task {
+            defer { sendingFeedback = false }
+            do {
+                try await GulKeyService.submitFeedback(original: response.translation, correction: sent)
+                guard input == sent.source, correction.trimmingCharacters(in: .whitespacesAndNewlines) == sent.translation,
+                      Languages.code(target) == sent.to else { return }
+                sharedFeedback = true
+                status = "Düzeltme kalite incelemesine alındı."
+            } catch {
+                status = "Düzeltme gönderilemedi. Kişisel tercihini yine kaydedebilirsin."
+            }
+        }
     }
 
     private func saveCorrection() {

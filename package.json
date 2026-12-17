@@ -4,8 +4,10 @@
   "private": true,
   "main": "expo-router/entry",
   "dependencies": {
+    "@neondatabase/serverless": "^1.2.2",
     "expo": "^58.1.4",
     "expo-router": "^58.1.1",
+    "expo-server": "^58.1.2",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "react-native": "0.88.2",

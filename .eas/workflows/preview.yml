@@ -33,7 +33,7 @@ jobs:
             import os, re
             from pathlib import Path
 
-            token = Path(os.environ["GULKEY_PREVIEW_TOKEN_FILE"]).read_text().strip()
+            token = Path(os.environ["GULKEY_FAST_TOKEN_FILE"]).read_text().strip()
             if re.fullmatch(r"[0-9a-f]{64}", token) is None:
                 raise SystemExit("Invalid GulKey preview credential")
             path = Path("Shared/Languages.swift")
