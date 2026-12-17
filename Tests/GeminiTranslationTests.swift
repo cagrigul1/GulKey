@@ -74,7 +74,7 @@ final class GeminiTranslationTests: XCTestCase {
             let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
             let instruction = (json["systemInstruction"] as? [String: [[String: String]]])?["parts"]?.first?["text"]
             let content = (json["contents"] as? [[String: [[String: String]]]])?.first?["parts"]?.first?["text"]
-            XCTAssertTrue(instruction?.contains("Iranian Persian (Farsi) to Turkish") == true)
+            XCTAssertTrue(instruction?.contains("Iranian Persian (Farsi) chat message into Turkish") == true)
             XCTAssertTrue(instruction?.contains("Ben dönene kadar ona bir şey söyleme.") == true)
             XCTAssertFalse(instruction?.contains("Kapıyı kilitleme") == true)
             XCTAssertFalse(instruction?.contains(source) == true)
