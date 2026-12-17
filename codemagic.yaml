@@ -7,6 +7,8 @@ workflows:
       app_store_connect: codemagic-ngfishing
     environment:
       xcode: "26.5"
+      groups:
+        - gulkey_signing
       vars:
         APPLE_DEVELOPER_TEAM: H5A6Q9MC2Q
         APP_BUNDLE_ID: com.dildendile.translate
@@ -24,6 +26,16 @@ workflows:
             exit 1
           fi
           printf 'Confirmed the GulKey record in App Store Connect.\n'
+      - name: Prepare the GulKey development identity for the archive
+        script: |
+          set -euo pipefail
+          keychain initialize
+          for bundle_id in "$APP_BUNDLE_ID" "$APP_BUNDLE_ID.keyboard"; do
+            app-store-connect fetch-signing-files "$bundle_id" \
+              --strict-match-identifier --type IOS_APP_DEVELOPMENT --create \
+              --certificate-key=@env:GULKEY_CERTIFICATE_PRIVATE_KEY
+          done
+          keychain add-certificates
       - name: Archive and upload to TestFlight with Apple cloud signing
         script: |
           set -euo pipefail
