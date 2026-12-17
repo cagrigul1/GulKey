@@ -30,7 +30,7 @@ func translateMessage(
     guard allowsCloudAccess else { throw CloudTranslation.Failure.fullAccess }
     let service = URL(string: "https://gulkey.expo.app/translate")!
     let previewToken = "GULKEY_PREVIEW_TOKEN_PLACEHOLDER"
-    let sourceCode = source.map(Languages.code) ?? "auto"
+    var sourceCode = source.map(Languages.code) ?? "auto"
     let targetCode = Languages.code(target)
     var corrections = TranslationPreferences.corrections()
     if source == nil {
@@ -38,9 +38,11 @@ func translateMessage(
             TranslationCorrection.matching(text, from: $0.from, to: targetCode, in: [$0]) != nil
         }
         if exact.count == 1, let preferred = exact.first {
-            return .init(translation: preferred.translation, sourceLanguage: preferred.from)
+            sourceCode = preferred.from
+            corrections = [preferred]
+        } else {
+            corrections = []
         }
-        corrections = []
     }
     return try await CloudTranslation.translate(text, from: sourceCode, to: targetCode,
                                                 endpoint: service, token: previewToken, corrections: corrections)

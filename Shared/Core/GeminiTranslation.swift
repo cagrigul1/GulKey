@@ -52,6 +52,7 @@ struct CloudTranslation {
         let from: String
         let to: String
         let preferences: [Example]
+        let approvedTranslation: String?
     }
 
     enum Failure: LocalizedError, Equatable {
@@ -92,9 +93,7 @@ struct CloudTranslation {
         let route = TranslationRoute.resolve(from: from, to: to)
         guard route != .unsupported else { throw Failure.unsupportedPair }
         if route == .unchanged { return Result(translation: text, sourceLanguage: from) }
-        if let match = TranslationCorrection.matching(text, from: from, to: to, in: corrections) {
-            return Result(translation: match.translation, sourceLanguage: from)
-        }
+        let approved = TranslationCorrection.matching(text, from: from, to: to, in: corrections)
 
         guard endpoint.scheme == "https", !token.isEmpty else { throw Failure.unavailable }
         var request = URLRequest(url: endpoint)
@@ -104,7 +103,8 @@ struct CloudTranslation {
         let examples = TranslationCorrection.examples(for: text, from: from, to: to, in: corrections)
         request.httpBody = try JSONEncoder().encode(Request(
             text: text, from: from, to: to,
-            preferences: examples.map { .init(source: $0.source, translation: $0.translation) }
+            preferences: approved == nil ? examples.map { .init(source: $0.source, translation: $0.translation) } : [],
+            approvedTranslation: approved?.translation
         ))
         let data: Data
         let response: URLResponse

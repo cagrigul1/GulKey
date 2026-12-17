@@ -46,3 +46,9 @@ test('returns provider rate limits without exposing provider details', async () 
   assert.equal(response.status, 429);
   assert.deepEqual(await response.json(), { error: 'unavailable' });
 });
+
+test('reuses an exact approved correction online without regenerating it', async () => {
+  const response = await translate(request({ ...input, approvedTranslation: 'How’s it going?' }),
+    env, () => assert.fail('an exact correction should not invoke the model'));
+  assert.deepEqual(await response.json(), { translation: 'How’s it going?', sourceLanguage: 'tr' });
+});

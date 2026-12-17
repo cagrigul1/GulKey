@@ -16,7 +16,7 @@ final class CloudTranslationTests: XCTestCase {
         XCTAssertEqual(TranslationRoute.resolve(from: "garbage", to: "tr"), .unsupported)
     }
 
-    func testCorrectionReusesLatestValueWithoutCallingService() async throws {
+    func testCorrectionSendsTheLatestApprovedValueToTheService() async throws {
         let previous = TranslationCorrection(from: "tr", to: "en", source: "nasılsın", translation: "How are you?")
         let revised = TranslationCorrection(from: "tr", to: "en", source: " nasılsın ", translation: "How’s it going?")
         let saved = TranslationCorrection.record(revised, in: [previous])
@@ -24,9 +24,12 @@ final class CloudTranslationTests: XCTestCase {
         let translated = try await CloudTranslation.translate(
             "nasılsın", from: "tr", to: "en", endpoint: URL(string: "https://example.test/translate")!,
             token: "preview", corrections: saved
-        ) { _ in
-            XCTFail("An exact personal correction must not call the service.")
-            throw CloudTranslation.Failure.unavailable
+        ) { request in
+            let body = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(request.httpBody)) as? [String: Any])
+            XCTAssertEqual(body["approvedTranslation"] as? String, revised.translation)
+            let url = try XCTUnwrap(request.url)
+            let bytes = try JSONEncoder().encode(CloudTranslation.Result(translation: revised.translation, sourceLanguage: "tr"))
+            return (bytes, HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
         XCTAssertEqual(translated.translation, revised.translation)
     }
