@@ -8,7 +8,7 @@ workflows:
     environment:
       xcode: "26.5"
       groups:
-        - ios_signing
+        - gulkey_signing
       vars:
         APP_BUNDLE_ID: com.dildendile.translate
         KEYBOARD_BUNDLE_ID: com.dildendile.translate.keyboard
@@ -18,7 +18,7 @@ workflows:
       - name: Prepare GulKey App Store signing
         script: |
           set -euo pipefail
-          : "${CERTIFICATE_PRIVATE_KEY:?The ios_signing group must provide the existing certificate private key}"
+          : "${GULKEY_CERTIFICATE_PRIVATE_KEY:?Missing encrypted GulKey signing key}"
 
           ensure_bundle_id() {
             local bundle_id="$1"
@@ -40,7 +40,7 @@ workflows:
           signing_dir="$(mktemp -d)"
           trap 'rm -f "$signing_dir/distribution-key.pem"; rmdir "$signing_dir"' EXIT
           chmod 700 "$signing_dir"
-          printf '%s\n' "$CERTIFICATE_PRIVATE_KEY" | tr -d '\r' > "$signing_dir/distribution-key.pem"
+          printf '%s\n' "$GULKEY_CERTIFICATE_PRIVATE_KEY" | tr -d '\r' > "$signing_dir/distribution-key.pem"
           chmod 600 "$signing_dir/distribution-key.pem"
 
           for bundle_id in "$APP_BUNDLE_ID" "$KEYBOARD_BUNDLE_ID"; do

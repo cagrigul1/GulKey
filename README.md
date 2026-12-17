@@ -5,7 +5,7 @@ iPhone ve iPad için Türkçe arayüzlü bir çeviri klavyesi. iOS 26 ve iPadOS 
 ## Windows ile Codemagic ve TestFlight
 
 1. Depo kökünde `codemagic.yaml` ve `GulKey.xcodeproj` yan yana durmalı. Depoyu Codemagic’e ekle ve YAML yapılandırmasını seç.
-2. TestFlight iş akışı Apple Developer Portal bağlantısı olarak `codemagic-ngfishing`, mevcut Apple Distribution sertifikasının anahtarı için Codemagic `ios_signing` grubundaki `CERTIFICATE_PRIVATE_KEY` değişkenini kullanır. Başka bir Apple takımına geçersen bu referansları o takıma göre ayarla.
+2. TestFlight iş akışı Apple Developer Portal bağlantısı olarak `codemagic-ngfishing`, GulKey’ye özel Apple Distribution anahtarı için Codemagic `gulkey_signing` grubundaki `GULKEY_CERTIFICATE_PRIVATE_KEY` değişkenini kullanır. Başka bir Apple takımına geçersen bu referansları o takıma göre ayarla.
 3. İş akışı `com.dildendile.translate` ve `com.dildendile.translate.keyboard` kimliklerini kontrol eder. Eksik kimlikleri ve App Store profillerini bağlı Apple takımında oluşturur. İki hedef aynı sertifikayla imzalanır.
 4. [App Store Connect](https://appstoreconnect.apple.com/) içinde **Apps → + → New App** ile `com.dildendile.translate` kimliğini kullanan **GulKey** uygulama kaydı oluşturulmuş olmalı. Klavye uzantısı için ayrı bir App Store uygulama kaydı gerekmez.
 5. Codemagic’te **Start new build → GulKey - TestFlight** akışını çalıştır. Xcode 26.5 derlemeyi Mac üzerinde yapar ve imzalı IPA’yı App Store Connect’e yükler. Apple işledikten sonra **TestFlight → Internal Testing** bölümünde derlemeyi grubuna ekle. iPhone ve iPad’de TestFlight uygulamasıyla kur.
