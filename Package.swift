@@ -3,6 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "GulKeyCore",
+    platforms: [.macOS(.v12), .iOS("26.0")],
     products: [],
     targets: [
         .target(
