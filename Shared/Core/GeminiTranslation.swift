@@ -132,3 +132,36 @@ struct CloudTranslation {
         return result
     }
 }
+
+/// Device-local latency samples contain no request or response text.
+struct TranslationTiming: Codable, Equatable, Sendable {
+    enum Channel: String, Codable, Sendable {
+        case keyboard, clipboard, automaticClipboard, application
+    }
+
+    enum Outcome: String, Codable, Sendable {
+        case succeeded, failed, cancelled
+    }
+
+    let channel: Channel
+    let outcome: Outcome
+    let milliseconds: Int
+
+    init(channel: Channel, outcome: Outcome, elapsed: Duration) {
+        self.channel = channel
+        self.outcome = outcome
+        let duration = min(max(elapsed, .zero), .seconds(60))
+        self.milliseconds = Int(duration.components.seconds) * 1000
+            + Int(duration.components.attoseconds / 1_000_000_000_000_000)
+    }
+
+    static func recording(_ sample: Self, in history: [Self]) -> [Self] {
+        Array(([sample] + history).prefix(30))
+    }
+
+    static func averageSuccessful(in history: [Self]) -> Int? {
+        let completed = history.filter { $0.outcome == .succeeded }
+        guard !completed.isEmpty else { return nil }
+        return completed.map(\.milliseconds).reduce(0, +) / completed.count
+    }
+}

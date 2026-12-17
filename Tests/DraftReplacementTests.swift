@@ -87,6 +87,77 @@ final class DraftReplacementTests: XCTestCase {
         XCTAssertEqual(draft.decision(at: snapshot(before: " \n")), .empty)
     }
 
+    func testUndoRestoresTranslatedKeyboardDraftIncludingCombinedEmoji() throws {
+        var draft = DraftReplacement()
+        draft.recordInsertion("Merhaba", at: snapshot(hasText: false))
+        guard case .translate(let plan) = draft.decision(at: snapshot(before: "Merhaba")) else {
+            return XCTFail("Expected a tracked draft")
+        }
+        let translated = snapshot(before: "Hello 👩‍💻")
+        let undo = try XCTUnwrap(plan.undo(after: "Hello 👩‍💻", at: translated))
+        XCTAssertEqual(undo.characterCount, 7)
+        XCTAssertEqual(undo.original, "Merhaba")
+        XCTAssertTrue(undo.canApply(to: translated))
+        draft.recordUndo(undo, in: document)
+        guard case .translate(let restored) = draft.decision(at: snapshot(before: "Merhaba")) else {
+            return XCTFail("The restored draft should still be owned by GulKey")
+        }
+        XCTAssertEqual(restored.text, "Merhaba")
+    }
+
+    func testSelectionUndoPreservesPrefixAndSuffix() throws {
+        guard case .translate(let plan) = DraftReplacement().decision(
+            at: snapshot(before: "Önce ", selection: "selam", after: " sonra.")
+        ) else { return XCTFail("Expected selected text") }
+        let replaced = snapshot(before: "Önce hello", after: " sonra.")
+        let undo = try XCTUnwrap(plan.undo(after: "hello", at: replaced))
+        XCTAssertTrue(undo.canApply(to: replaced))
+        XCTAssertEqual(undo.original, "selam")
+        XCTAssertEqual(undo.characterCount, 5)
+        XCTAssertFalse(undo.canApply(to: snapshot(before: "Önce hello!", after: " sonra.")))
+        XCTAssertFalse(undo.canApply(to: snapshot(before: "Önce ", after: "hello sonra.")))
+        XCTAssertFalse(undo.canApply(to: snapshot(before: "Önce hello", after: " değişti.")))
+        XCTAssertFalse(undo.canApply(to: DraftSnapshot(document: UUID(), before: "Önce hello",
+                                                     selection: nil, after: " sonra.", hasText: true)))
+    }
+
+    func testUndoIsUnavailableIfContextIsTruncatedOrReplacementJoinsAPrefixCharacter() {
+        guard case .translate(let plan) = DraftReplacement().decision(
+            at: snapshot(before: "A", selection: "before", after: "Z")
+        ) else { return XCTFail("Expected a selection") }
+        XCTAssertNil(plan.undo(after: "hello", at: snapshot(before: "ello", after: "Z")))
+        XCTAssertNil(plan.undo(after: "\\u{0301}", at: snapshot(before: "A\\u{0301}", after: "Z")))
+    }
+
+    func testUndoSupportsASelectionAtTheStartOfTheDocument() throws {
+        guard case .translate(let plan) = DraftReplacement().decision(
+            at: snapshot(selection: "selam")
+        ) else { return XCTFail("Expected a selection") }
+        let undo = try XCTUnwrap(plan.undo(after: "hello", at: snapshot(before: "hello")))
+        XCTAssertEqual(undo.original, "selam")
+        XCTAssertNil(plan.undo(after: "selam", at: snapshot(before: "selam")))
+    }
+
+    func testClipboardProcessesEachNewRevisionOnlyOnceAndWaitsForTheDraft() {
+        var gate = ClipboardTranslations()
+        gate.reset(to: 5)
+        XCTAssertNil(gate.next(revision: 5, document: document, enabled: true, foregroundBusy: false))
+        XCTAssertNil(gate.next(revision: 6, document: document, enabled: false, foregroundBusy: false))
+        XCTAssertNil(gate.next(revision: 6, document: document, enabled: true, foregroundBusy: true))
+        XCTAssertNotNil(gate.next(revision: 6, document: document, enabled: true, foregroundBusy: false))
+        XCTAssertNil(gate.next(revision: 6, document: document, enabled: true, foregroundBusy: false))
+    }
+
+    func testOnlyLatestClipboardResultInTheSameEnabledDocumentCanBeShown() throws {
+        var gate = ClipboardTranslations()
+        let early = try XCTUnwrap(gate.next(revision: 10, document: document, enabled: true, foregroundBusy: false))
+        let latest = try XCTUnwrap(gate.next(revision: 11, document: document, enabled: true, foregroundBusy: false))
+        XCTAssertFalse(early.isCurrent(revision: 11, document: document, enabled: true))
+        XCTAssertFalse(latest.isCurrent(revision: 11, document: UUID(), enabled: true))
+        XCTAssertFalse(latest.isCurrent(revision: 11, document: document, enabled: false))
+        XCTAssertTrue(latest.isCurrent(revision: 11, document: document, enabled: true))
+    }
+
     private func snapshot(before: String? = nil, selection: String? = nil, after: String? = nil, hasText: Bool = true) -> DraftSnapshot {
         DraftSnapshot(document: document, before: before, selection: selection, after: after, hasText: hasText)
     }

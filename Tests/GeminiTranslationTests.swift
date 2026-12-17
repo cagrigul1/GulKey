@@ -6,6 +6,27 @@ import XCTest
 @testable import GulKeyCore
 
 final class CloudTranslationTests: XCTestCase {
+    func testTimingEncodesOnlyOperationDurationAndOutcome() throws {
+        let sample = TranslationTiming(channel: .automaticClipboard, outcome: .succeeded, elapsed: .milliseconds(1450))
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(sample)) as? [String: Any])
+        XCTAssertEqual(Set(json.keys), ["channel", "outcome", "milliseconds"])
+        XCTAssertEqual(json["channel"] as? String, "automaticClipboard")
+        XCTAssertEqual(json["outcome"] as? String, "succeeded")
+        XCTAssertEqual(json["milliseconds"] as? Int, 1450)
+    }
+
+    func testTimingHistoryIsBoundedAndAverageExcludesFailedAndCancelledRequests() {
+        let success = TranslationTiming(channel: .keyboard, outcome: .succeeded, elapsed: .milliseconds(450))
+        let second = TranslationTiming(channel: .clipboard, outcome: .succeeded, elapsed: .milliseconds(550))
+        let failed = TranslationTiming(channel: .application, outcome: .failed, elapsed: .seconds(10))
+        let cancelled = TranslationTiming(channel: .keyboard, outcome: .cancelled, elapsed: .milliseconds(20))
+        XCTAssertEqual(TranslationTiming.averageSuccessful(in: [success, failed, second, cancelled]), 500)
+        XCTAssertNil(TranslationTiming.averageSuccessful(in: [failed, cancelled]))
+        let history = TranslationTiming.recording(success, in: Array(repeating: failed, count: 40))
+        XCTAssertEqual(history.count, 30)
+        XCTAssertEqual(history.first, success)
+    }
+
     func testAllRequestedDirectionsUseTheCloud() {
         for code in ["en", "ru", "fa", "kmr", "ckb"] {
             XCTAssertEqual(TranslationRoute.resolve(from: "tr", to: code), .cloud)

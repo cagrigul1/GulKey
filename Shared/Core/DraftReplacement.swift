@@ -34,6 +34,47 @@ struct DraftReplacement {
                   !translation.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
             return translation
         }
+
+        func undo(after replacement: String, at current: DraftSnapshot) -> Undo? {
+            guard replacement != text, !replacement.isEmpty,
+                  current.document == snapshot.document, current.hasText,
+                  (current.selection ?? "").isEmpty,
+                  (current.after ?? "") == (snapshot.after ?? ""),
+                  let before = current.before else { return nil }
+
+            let prefix: String
+            switch mode {
+            case .typedDraft:
+                guard snapshot.before == text else { return nil }
+                prefix = ""
+            case .selection:
+                prefix = snapshot.before ?? ""
+            }
+
+            // Require the complete replacement to be visible and to begin at a character boundary.
+            guard before == prefix + replacement, String(before.dropLast(replacement.count)) == prefix else {
+                return nil
+            }
+            return Undo(original: text, characterCount: replacement.count, mode: mode, snapshot: current)
+        }
+    }
+
+    struct Undo: Equatable {
+        let original: String
+        let characterCount: Int
+        let mode: Mode
+        private let translatedSnapshot: DraftSnapshot
+
+        fileprivate init(original: String, characterCount: Int, mode: Mode, snapshot: DraftSnapshot) {
+            self.original = original
+            self.characterCount = characterCount
+            self.mode = mode
+            translatedSnapshot = snapshot
+        }
+
+        func canApply(to snapshot: DraftSnapshot) -> Bool {
+            translatedSnapshot == snapshot
+        }
     }
 
     enum Decision: Equatable {
@@ -89,10 +130,42 @@ struct DraftReplacement {
         }
     }
 
+    mutating func recordUndo(_ undo: Undo, in document: UUID) {
+        self = Self()
+        if undo.mode == .typedDraft {
+            self.document = document
+            typedText = undo.original
+        }
+    }
+
     private func ownsDraft(at snapshot: DraftSnapshot) -> Bool {
         guard document == snapshot.document, snapshot.hasText,
               let before = snapshot.before else { return false }
         return !typedText.isEmpty && before == typedText
             && (snapshot.selection ?? "").isEmpty && (snapshot.after ?? "").isEmpty
+    }
+}
+
+/// Tracks pasteboard revisions without storing copied text.
+struct ClipboardTranslations {
+    struct Ticket: Equatable {
+        let revision: Int
+        let document: UUID
+
+        func isCurrent(revision: Int, document: UUID, enabled: Bool) -> Bool {
+            enabled && self.revision == revision && self.document == document
+        }
+    }
+
+    private var observedRevision: Int?
+
+    mutating func reset(to revision: Int) {
+        observedRevision = revision
+    }
+
+    mutating func next(revision: Int, document: UUID, enabled: Bool, foregroundBusy: Bool) -> Ticket? {
+        guard enabled, !foregroundBusy, observedRevision != revision else { return nil }
+        observedRevision = revision
+        return Ticket(revision: revision, document: document)
     }
 }

@@ -8,6 +8,7 @@ struct GulKeyApp: App {
 }
 
 private struct SetupView: View {
+    @Environment(\.scenePhase) private var scenePhase
     @State private var source = Languages.turkish
     @State private var target = Languages.english
     @State private var input = ""
@@ -16,6 +17,8 @@ private struct SetupView: View {
     @State private var status: String?
     @State private var pending: Task<Void, Never>?
     @State private var automaticClipboard = false
+    @State private var timings: [TranslationTiming] = []
+    @State private var timingStart: ContinuousClock.Instant?
     @State private var confirmSharing = false
     @State private var sendingFeedback = false
     @State private var sharedFeedback = false
@@ -60,6 +63,23 @@ private struct SetupView: View {
                 } footer: {
                     Text("GulKey klavyesi açıkken yeni pano metni, çeviri için çevrimiçi servise gönderilir. Açtığında iOS yapıştırma izni isteyebilir.")
                 }
+                Section {
+                    if let latest = timings.first {
+                        LabeledContent("Son işlem", value: "\(latest.milliseconds) ms · \(timingStatus(latest.outcome))")
+                        if let average = TranslationTiming.averageSuccessful(in: timings) {
+                            LabeledContent("Başarılı çeviri ortalaması", value: "\(average) ms")
+                        }
+                        LabeledContent("Son ölçümlerde başarılı", value: "\(timings.filter { $0.outcome == .succeeded }.count) / \(timings.count)")
+                        Button("Ölçümleri yenile", action: refreshTimings)
+                    } else {
+                        Text("Henüz ölçüm yok.")
+                            .foregroundStyle(.secondary)
+                    }
+                } header: {
+                    Text("Çeviri hızı")
+                } footer: {
+                    Text("Bu cihazda son 30 işlemin yalnızca işlem türü, süresi ve sonucu saklanır. Mesaj içeriği bu ölçümlere eklenmez.")
+                }
             }
             .navigationTitle("GulKey")
             .confirmationDialog("Düzeltmeyi paylaş", isPresented: $confirmSharing, titleVisibility: .visible) {
@@ -68,7 +88,13 @@ private struct SetupView: View {
             } message: {
                 Text("Bu mesaj, ilk çeviri ve düzeltmen kalite incelemesi için gönderilecek. Başka mesajlar paylaşılmaz.")
             }
-            .task { automaticClipboard = TranslationPreferences.automaticClipboard }
+            .task {
+                automaticClipboard = TranslationPreferences.automaticClipboard
+                refreshTimings()
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active { refreshTimings() }
+            }
             .onChange(of: input) { _, _ in reset() }
             .onChange(of: source) { _, _ in reset() }
             .onChange(of: target) { _, _ in reset() }
@@ -87,15 +113,18 @@ private struct SetupView: View {
         let from = source
         let to = target
         reset()
+        timingStart = .now
         pending = Task {
             do {
                 let result = try await translateMessage(text, from: from, to: to, allowsCloudAccess: true)
                 guard !Task.isCancelled else { return }
                 response = result
                 correction = result.translation
+                finishTiming(.succeeded)
             } catch {
                 guard !Task.isCancelled else { return }
                 status = error.localizedDescription
+                finishTiming(.failed)
             }
             pending = nil
         }
@@ -103,11 +132,32 @@ private struct SetupView: View {
 
     private func reset() {
         pending?.cancel()
+        finishTiming(.cancelled)
         pending = nil
         status = nil
         response = nil
         correction = ""
         sharedFeedback = false
+    }
+
+    private func refreshTimings() {
+        timings = TranslationPreferences.translationTimings()
+    }
+
+    private func finishTiming(_ outcome: TranslationTiming.Outcome) {
+        guard let timingStart else { return }
+        self.timingStart = nil
+        TranslationPreferences.recordTiming(.init(channel: .application, outcome: outcome,
+                                                   elapsed: timingStart.duration(to: .now)))
+        refreshTimings()
+    }
+
+    private func timingStatus(_ outcome: TranslationTiming.Outcome) -> String {
+        switch outcome {
+        case .succeeded: return "Başarılı"
+        case .failed: return "Hata"
+        case .cancelled: return "İptal"
+        }
     }
 
     private func shareCorrection() {

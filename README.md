@@ -10,9 +10,13 @@ Expo EAS üzerinde `GulKey iOS preview` iş akışını `destination=internal` i
 
 ## Denenecek akışlar
 
-1. Sohbet kutusuna Türkçe bir mesaj yazıp **Çevir**’e dokun. Çeviri aynı kutuda görünür. İnternet kesilirse ya da çeviri devam ederken taslağı değiştirirsen metnin korunur.
-2. Pano menüsünde **Otomatik pano çevirisi**ni aç. Klavye ekrandayken yeni bir mesaj kopyala. iOS yapıştırma izni verdikten sonra sonuç önizlemede görünür. **Ekle**’ye dokunduğunda kutuya aktarılır.
+1. Sohbet kutusuna Türkçe bir mesaj yazıp **Çevir**’e dokun. Çeviri aynı kutuda görünür. İnternet kesilirse ya da çeviri devam ederken taslağı değiştirirsen metnin korunur. Çeviriden hemen sonra **Geri al** ile özgün metni geri getir. Bu işlem ancak yazı kutusunun metni ve imleci değişmemişse yapılabilir.
+2. Pano menüsünde **Otomatik pano çevirisi**ni aç. Klavye ekrandayken yeni bir mesaj kopyala. iOS yapıştırma izni verdikten sonra sonuç önizlemede görünür. **Ekle**’ye dokunduğunda kutuya aktarılır. Art arda iki metin kopyalandığında önceki sonuç gösterilmez.
 3. Bir çeviriden sonra klavyede **••• → Çeviriyi düzelt** yolunu izle. Düzeltmeyi yazıp **Hatırla**’ya dokun. Aynı dil yönündeki benzer ifadelerde kişisel tercih kullanılır. Düzeltmeyi GulKey ana ekranında da kaydedebilirsin.
+
+## Çeviri süresi
+
+Ana uygulamada **Çeviri hızı** bölümünü aç. Son 30 işlemin türü, süresi ve sonucu bu cihazda tutulur. Başarılı çevirilerin ortalaması bu kayıtlardan hesaplanır. Bu ölçüme mesaj metni eklenmez ve ölçümler sunucuya gönderilmez.
 
 ## Geliştirme
 

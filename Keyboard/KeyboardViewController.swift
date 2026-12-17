@@ -17,6 +17,7 @@ final class KeyboardViewController: UIInputViewController {
     }()
     private let message = UITextView()
     private let insertButton = UIButton(type: .system)
+    private let undoButton = UIButton(type: .system)
 
     private var source = Languages.turkish
     private var target = Languages.english
@@ -28,7 +29,13 @@ final class KeyboardViewController: UIInputViewController {
     private var draft = DraftReplacement()
     private var pendingDraft: DraftReplacement.Plan?
     private var clipboardResult: String?
-    private var clipboardChange = 0
+    private var clipboardUpdates = ClipboardTranslations()
+    private var activeAutomaticTicket: ClipboardTranslations.Ticket?
+    private var displayedAutomaticTicket: ClipboardTranslations.Ticket?
+    private var clipboardDocument: UUID?
+    private var undo: DraftReplacement.Undo?
+    private var undoExpiry: Task<Void, Never>?
+    private var timing: (channel: TranslationTiming.Channel, started: ContinuousClock.Instant)?
     private var clipboardTask: Task<Void, Never>?
     private var translationTask: Task<Void, Never>?
     private var requestID: UUID?
@@ -67,6 +74,7 @@ final class KeyboardViewController: UIInputViewController {
         isKeyboardVisible = false
         clipboardTask?.cancel()
         cancelTranslation()
+        clearUndo()
         draft = DraftReplacement()
         correctionText = nil
         show("Çevirmek için yaz veya sohbet kutusunda metni seç.")
@@ -141,6 +149,10 @@ final class KeyboardViewController: UIInputViewController {
         configure(insertButton, title: "Ekle", style: .tinted())
         insertButton.addAction(UIAction { [weak self] _ in self?.insertClipboardResult() }, for: .touchUpInside)
         preview.addArrangedSubview(insertButton)
+        configure(undoButton, title: "Geri al", style: .tinted())
+        undoButton.addAction(UIAction { [weak self] _ in self?.undoTranslation() }, for: .touchUpInside)
+        undoButton.isHidden = true
+        preview.addArrangedSubview(undoButton)
         root.addArrangedSubview(preview)
 
         keys.axis = .vertical
@@ -400,7 +412,12 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func cancelDraftIfChanged() {
-        guard let pendingDraft, !pendingDraft.canApply(to: snapshot()) else { return }
+        let current = snapshot()
+        if let undo, !undo.canApply(to: current) { clearUndo() }
+        if let clipboardDocument, clipboardDocument != current.document, correctionText == nil {
+            show("Pano çevirisi için yeni metni kopyala.")
+        }
+        guard let pendingDraft, !pendingDraft.canApply(to: current) else { return }
         cancelDraftForEdit()
     }
 
@@ -418,6 +435,7 @@ final class KeyboardViewController: UIInputViewController {
             }
             return
         }
+        clearUndo()
         cancelDraftForEdit()
         draft.recordInsertion(text, at: snapshot())
         textDocumentProxy.insertText(text)
@@ -429,6 +447,7 @@ final class KeyboardViewController: UIInputViewController {
             updateCorrectionPreview()
             return
         }
+        clearUndo()
         cancelDraftForEdit()
         draft.recordDeletion(at: snapshot())
         textDocumentProxy.deleteBackward()
@@ -455,6 +474,7 @@ final class KeyboardViewController: UIInputViewController {
                     return
                 }
 
+                keyboard.clearUndo()
                 let proxy = keyboard.textDocumentProxy
                 if plan.mode == .typedDraft {
                     for _ in plan.text { proxy.deleteBackward() }
@@ -462,6 +482,9 @@ final class KeyboardViewController: UIInputViewController {
                 proxy.insertText(replacement)
                 keyboard.draft.recordTranslation(replacement, for: plan)
                 keyboard.show("Çeviri yazı kutusunda.")
+                if let undo = plan.undo(after: replacement, at: keyboard.snapshot()) {
+                    keyboard.offerUndo(undo)
+                }
                 keyboard.offerCorrection(for: plan.text, to: Languages.code(keyboard.target), result: result)
             }
         }
@@ -473,15 +496,18 @@ final class KeyboardViewController: UIInputViewController {
             show("Panoda çevrilecek metin yok.")
             return
         }
-        clipboardChange = UIPasteboard.general.changeCount
+        clipboardUpdates.reset(to: UIPasteboard.general.changeCount)
         cancelTranslation()
         let id = UUID()
+        let document = textDocumentProxy.documentIdentifier
         requestID = id
         show("Pano okunuyor…")
         provider.loadObject(ofClass: NSString.self) { [weak self] string, _ in
             Task { @MainActor [weak self] in
-                guard let self, self.requestID == id, self.isKeyboardVisible else { return }
+                guard let self, self.requestID == id else { return }
                 self.requestID = nil
+                guard self.isKeyboardVisible, self.hasFullAccess,
+                      self.textDocumentProxy.documentIdentifier == document else { return }
                 guard let string = string as? NSString else {
                     self.show("Panoda çevrilecek metin yok.")
                     return
@@ -502,6 +528,7 @@ final class KeyboardViewController: UIInputViewController {
             show("Pano tercihi kaydedilemedi.")
             return
         }
+        if !enabled, activeAutomaticTicket != nil { cancelTranslation() }
         updateMenus()
         watchClipboard()
         show(enabled ? "Klavye açıkken yeni pano metni çeviri servisine gönderilir." : "Otomatik pano çevirisi kapalı.")
@@ -510,7 +537,7 @@ final class KeyboardViewController: UIInputViewController {
     private func watchClipboard() {
         clipboardTask?.cancel()
         guard isKeyboardVisible, hasFullAccess, TranslationPreferences.automaticClipboard else { return }
-        clipboardChange = UIPasteboard.general.changeCount
+        clipboardUpdates.reset(to: UIPasteboard.general.changeCount)
         clipboardTask = Task { [weak self] in
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .milliseconds(750)) } catch { return }
@@ -520,13 +547,18 @@ final class KeyboardViewController: UIInputViewController {
         }
     }
 
+    private var canReadAutomaticClipboard: Bool {
+        isKeyboardVisible && hasFullAccess && viewIfLoaded?.window != nil && TranslationPreferences.automaticClipboard
+    }
+
     private func checkClipboard() {
-        guard pendingDraft == nil, correctionText == nil, viewIfLoaded?.window != nil else { return }
+        guard canReadAutomaticClipboard else { return }
         let pasteboard = UIPasteboard.general
-        let change = pasteboard.changeCount
-        guard clipboardChange != change else { return }
-        clipboardChange = change
-        if requestID != nil { cancelTranslation() }
+        let foregroundBusy = correctionText != nil || (requestID != nil && activeAutomaticTicket == nil)
+        guard let ticket = clipboardUpdates.next(revision: pasteboard.changeCount,
+                                                 document: textDocumentProxy.documentIdentifier,
+                                                 enabled: true, foregroundBusy: foregroundBusy) else { return }
+        if activeAutomaticTicket != nil { cancelTranslation() }
         guard pasteboard.hasStrings else {
             show("Panoda çevrilecek metin yok.")
             return
@@ -535,20 +567,59 @@ final class KeyboardViewController: UIInputViewController {
             show("Pano okunamadı. Pano simgesine dokunarak çevir.")
             return
         }
-        translateClipboard(text, automaticChange: change)
+        translateClipboard(text, automatic: ticket)
     }
 
-    private func translateClipboard(_ text: String, automaticChange: Int? = nil) {
+    private func clipboardTicketIsCurrent(_ ticket: ClipboardTranslations.Ticket) -> Bool {
+        guard canReadAutomaticClipboard else { return false }
+        return ticket.isCurrent(revision: UIPasteboard.general.changeCount,
+                                document: textDocumentProxy.documentIdentifier, enabled: true)
+    }
+
+    private func translateClipboard(_ text: String, automatic: ClipboardTranslations.Ticket? = nil) {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             show("Panoda çevrilecek metin yok.")
             return
         }
         let to = readingLanguage
-        startTranslation(text, from: clipboardSourceLanguage, to: to) { keyboard, result in
-            if let automaticChange, UIPasteboard.general.changeCount != automaticChange { return }
+        let document = textDocumentProxy.documentIdentifier
+        startTranslation(text, from: clipboardSourceLanguage, to: to, automatic: automatic) { keyboard, result in
             keyboard.show(result.translation, insertable: true)
+            keyboard.displayedAutomaticTicket = automatic
+            keyboard.clipboardDocument = document
             keyboard.offerCorrection(for: text, to: Languages.code(to), result: result)
         }
+    }
+
+    private func offerUndo(_ action: DraftReplacement.Undo) {
+        undo = action
+        undoButton.isHidden = false
+        undoExpiry = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(8)) } catch { return }
+            self?.clearUndo()
+        }
+    }
+
+    private func clearUndo() {
+        undo = nil
+        undoExpiry?.cancel()
+        undoExpiry = nil
+        undoButton.isHidden = true
+    }
+
+    private func undoTranslation() {
+        let current = snapshot()
+        guard let undo, undo.canApply(to: current), correctionText == nil else {
+            clearUndo()
+            return
+        }
+        clearUndo()
+        cancelTranslation()
+        let proxy = textDocumentProxy
+        for _ in 0..<undo.characterCount { proxy.deleteBackward() }
+        proxy.insertText(undo.original)
+        draft.recordUndo(undo, in: current.document)
+        show("Özgün metin geri geldi.")
     }
 
     private func offerCorrection(for text: String, to: String, result: CloudTranslation.Result) {
@@ -558,6 +629,7 @@ final class KeyboardViewController: UIInputViewController {
 
     private func beginCorrection() {
         guard let lastCorrection else { return }
+        clearUndo()
         cancelTranslation()
         clipboardResult = nil
         correctionText = lastCorrection.translation
@@ -586,7 +658,11 @@ final class KeyboardViewController: UIInputViewController {
             }
             return
         }
-        guard let clipboardResult else { return }
+        guard let clipboardResult, clipboardDocument == textDocumentProxy.documentIdentifier else { return }
+        if let displayedAutomaticTicket, !clipboardTicketIsCurrent(displayedAutomaticTicket) {
+            show("Pano değişti. Yeni çeviri hazırlanıyor.")
+            return
+        }
         type(clipboardResult)
         show("Çeviri yazı kutusuna eklendi.")
     }
@@ -596,12 +672,17 @@ final class KeyboardViewController: UIInputViewController {
         from inputLanguage: Locale.Language? = nil,
         to outputLanguage: Locale.Language? = nil,
         draftPlan: DraftReplacement.Plan? = nil,
+        automatic: ClipboardTranslations.Ticket? = nil,
         onSuccess: @escaping (KeyboardViewController, CloudTranslation.Result) -> Void
     ) {
         cancelTranslation()
         let id = UUID()
         requestID = id
         pendingDraft = draftPlan
+        activeAutomaticTicket = automatic
+        timing = (draftPlan != nil ? .keyboard : automatic == nil ? .clipboard : .automaticClipboard,
+                  ContinuousClock.now)
+        let document = textDocumentProxy.documentIdentifier
         let from = draftPlan == nil ? inputLanguage : source
         let to = outputLanguage ?? target
         let allowsCloudAccess = hasFullAccess
@@ -610,28 +691,57 @@ final class KeyboardViewController: UIInputViewController {
             do {
                 let result = try await translateMessage(text, from: from, to: to, allowsCloudAccess: allowsCloudAccess)
                 guard !Task.isCancelled, let self, requestID == id else { return }
-                requestID = nil
+                guard requestStillVisible(in: document, automatic: automatic) else {
+                    finishTranslation(.cancelled)
+                    return
+                }
+                if let draftPlan, !draftPlan.canApply(to: snapshot()) {
+                    finishTranslation(.cancelled)
+                    show("Taslak değişti. Çevir’e tekrar dokun.")
+                    return
+                }
                 pendingDraft = nil
                 onSuccess(self, result)
+                finishTranslation(.succeeded)
             } catch {
                 guard !Task.isCancelled, let self, requestID == id else { return }
-                requestID = nil
-                pendingDraft = nil
+                guard requestStillVisible(in: document, automatic: automatic) else {
+                    finishTranslation(.cancelled)
+                    return
+                }
+                finishTranslation(.failed)
                 show(error.localizedDescription)
             }
         }
     }
 
-    private func cancelTranslation() {
+    private func requestStillVisible(in document: UUID, automatic: ClipboardTranslations.Ticket?) -> Bool {
+        guard isKeyboardVisible, textDocumentProxy.documentIdentifier == document else { return false }
+        return automatic.map(clipboardTicketIsCurrent) ?? true
+    }
+
+    private func finishTranslation(_ outcome: TranslationTiming.Outcome) {
         requestID = nil
         pendingDraft = nil
-        translationTask?.cancel()
+        activeAutomaticTicket = nil
         translationTask = nil
+        if let timing {
+            self.timing = nil
+            TranslationPreferences.recordTiming(.init(channel: timing.channel, outcome: outcome,
+                                                       elapsed: timing.started.duration(to: .now)))
+        }
+    }
+
+    private func cancelTranslation() {
+        translationTask?.cancel()
+        finishTranslation(.cancelled)
     }
 
     private func show(_ text: String, insertable: Bool = false) {
         lastCorrection = nil
         clipboardResult = insertable ? text : nil
+        displayedAutomaticTicket = nil
+        clipboardDocument = nil
         configure(insertButton, title: "Ekle", style: .tinted())
         message.accessibilityLabel = nil
         message.text = text

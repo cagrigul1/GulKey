@@ -53,6 +53,18 @@ enum TranslationPreferences {
         }
     }
 
+    static func translationTimings() -> [TranslationTiming] {
+        guard let stored = try? read(account: "translation-timings"),
+              let data = stored.data(using: .utf8) else { return [] }
+        return (try? JSONDecoder().decode([TranslationTiming].self, from: data)) ?? []
+    }
+
+    static func recordTiming(_ sample: TranslationTiming) {
+        let history = TranslationTiming.recording(sample, in: translationTimings())
+        guard let data = try? JSONEncoder().encode(history) else { return }
+        try? save(String(decoding: data, as: UTF8.self), account: "translation-timings")
+    }
+
     private static func query(for account: String) -> [String: Any] {
         query.merging([kSecAttrAccount as String: account]) { _, account in account }
     }
