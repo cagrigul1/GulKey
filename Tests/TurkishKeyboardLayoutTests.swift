@@ -8,7 +8,7 @@ final class TurkishKeyboardLayoutTests: XCTestCase {
         XCTAssertEqual(layout.letterRows, ["qwertyuıopğü", "asdfghjklşi", "zxcvbnmöç"])
         XCTAssertEqual(layout.letterRows.joined().count, 32)
         XCTAssertEqual(Set(layout.letterRows.joined()), Set("abcçdefgğhıijklmnoöprsştuüvyzqwx"))
-        XCTAssertGreaterThanOrEqual(layout.rowHeight, 44)
+        XCTAssertEqual(layout.rowHeight, 54)
     }
 
     func testGeometryAdaptsWithoutMovingCharactersAcrossRows() {

@@ -15,7 +15,7 @@ struct TurkishKeyboardLayout: Equatable {
 
     var letterRows: [String] { ["qwertyuıopğü", "asdfghjklşi", "zxcvbnmöç"] }
     var secondRowInset: Double { narrow ? 9 : 18 }
-    var rowHeight: Double { compactHeight ? 37 : (narrow ? 50 : 52) }
+    var rowHeight: Double { compactHeight ? 40 : (narrow ? 54 : 56) }
     var toolbarHeight: Double { compactHeight ? 35 : 42 }
     var previewHeight: Double { compactHeight ? 36 : 44 }
     var letterSize: Double { compactHeight ? 20 : (narrow ? 22 : 25) }

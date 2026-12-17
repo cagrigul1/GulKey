@@ -8,6 +8,9 @@ final class KeyboardViewController: UIInputViewController {
     private let preferences = UserDefaults.standard
     private let root = UIStackView()
     private let keys = UIStackView()
+    private lazy var keyFeedback = UIImpactFeedbackGenerator(style: .light, view: view)
+    private var deleteRepeatTask: Task<Void, Never>?
+    private var keyHapticsEnabled: Bool { !preferences.bool(forKey: "disableKeyHaptics") }
     private let preview = UIStackView()
     private var keyLayout = TurkishKeyboardLayout(width: 390, compactHeight: false)
     private var keyboardHeight: NSLayoutConstraint?
@@ -69,6 +72,7 @@ final class KeyboardViewController: UIInputViewController {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         isKeyboardVisible = true
+        if keyHapticsEnabled { keyFeedback.prepare() }
         updateMenus()
         rebuildKeys()
         watchClipboard()
@@ -87,6 +91,7 @@ final class KeyboardViewController: UIInputViewController {
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         isKeyboardVisible = false
+        stopRepeatingDelete()
         clipboardTask?.cancel()
         cancelTranslation()
         clearUndo()
@@ -97,10 +102,10 @@ final class KeyboardViewController: UIInputViewController {
 
     private func buildInterface() {
         view.backgroundColor = .clear
-        view.tintColor = UIColor(red: 0.68, green: 1, blue: 0.80, alpha: 1)
+        view.tintColor = UIColor(red: 0.82, green: 0.87, blue: 0.66, alpha: 1)
 
         let glass = UIGlassEffect(style: .regular)
-        glass.tintColor = UIColor(red: 0.02, green: 0.58, blue: 0.32, alpha: 1)
+        glass.tintColor = UIColor(red: 0.30, green: 0.36, blue: 0.19, alpha: 1)
         let panel = UIVisualEffectView(effect: glass)
         panel.translatesAutoresizingMaskIntoConstraints = false
         panel.isUserInteractionEnabled = false
@@ -108,9 +113,9 @@ final class KeyboardViewController: UIInputViewController {
         panel.layer.cornerCurve = .continuous
         panel.layer.cornerRadius = 24
         panel.layer.borderWidth = 1
-        panel.layer.borderColor = UIColor(red: 0.58, green: 0.96, blue: 0.72, alpha: 0.30).cgColor
-        // A dark emerald backing keeps the controls readable against light host apps.
-        panel.contentView.backgroundColor = UIColor(red: 0.03, green: 0.24, blue: 0.15, alpha: 0.73)
+        panel.layer.borderColor = UIColor(red: 0.68, green: 0.73, blue: 0.49, alpha: 0.27).cgColor
+        // A dark olive backing keeps the controls readable against light host apps.
+        panel.contentView.backgroundColor = UIColor(red: 0.15, green: 0.19, blue: 0.09, alpha: 0.82)
         view.addSubview(panel)
         NSLayoutConstraint.activate([
             panel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 2),
@@ -257,6 +262,12 @@ final class KeyboardViewController: UIInputViewController {
                 self?.beginCorrection()
             })
         }
+        actions.append(UIAction(title: "Tuş titreşimi", state: keyHapticsEnabled ? .on : .off) { [weak self] _ in
+            guard let self else { return }
+            preferences.set(keyHapticsEnabled, forKey: "disableKeyHaptics")
+            if keyHapticsEnabled { keyFeedback.prepare() }
+            updateMenus()
+        })
         optionsButton.menu = UIMenu(children: actions)
         pasteControl.isHidden = !hasFullAccess
     }
@@ -317,6 +328,7 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func rebuildKeys() {
+        stopRepeatingDelete()
         for row in keys.arrangedSubviews {
             keys.removeArrangedSubview(row)
             row.removeFromSuperview()
@@ -361,6 +373,10 @@ final class KeyboardViewController: UIInputViewController {
             if index == 2 {
                 let delete = key("⌫", special: true) { [weak self] in self?.delete() }
                 delete.accessibilityLabel = "Sil"
+                let hold = UILongPressGestureRecognizer(target: self, action: #selector(handleDeleteHold(_:)))
+                hold.minimumPressDuration = 0.40
+                hold.cancelsTouchesInView = true
+                delete.addGestureRecognizer(hold)
                 row.addArrangedSubview(delete)
             }
             keys.addArrangedSubview(row)
@@ -413,10 +429,10 @@ final class KeyboardViewController: UIInputViewController {
     private func key(_ title: String, special: Bool = false, action: @escaping () -> Void) -> UIButton {
         var style = UIButton.Configuration.filled()
         style.baseBackgroundColor = special
-            ? UIColor(red: 0.11, green: 0.34, blue: 0.25, alpha: 0.97)
-            : UIColor(red: 0.25, green: 0.42, blue: 0.33, alpha: 0.92)
+            ? UIColor(red: 0.25, green: 0.30, blue: 0.17, alpha: 0.97)
+            : UIColor(red: 0.34, green: 0.39, blue: 0.25, alpha: 0.94)
         style.baseForegroundColor = .white
-        style.background.strokeColor = UIColor(red: 0.74, green: 1, blue: 0.86, alpha: 0.20)
+        style.background.strokeColor = UIColor(red: 0.79, green: 0.83, blue: 0.63, alpha: 0.22)
         style.background.strokeWidth = 0.75
         style.background.backgroundInsets = NSDirectionalEdgeInsets(top: 3, leading: 2, bottom: 3, trailing: 2)
         let fontSize = title.count > 1 ? 15 : CGFloat(keyLayout.letterSize)
@@ -425,7 +441,13 @@ final class KeyboardViewController: UIInputViewController {
             outgoing.font = .systemFont(ofSize: fontSize, weight: special ? .semibold : .regular)
             return outgoing
         }
-        return makeButton(title, style: style, action: action)
+        let button = makeButton(title, style: style, action: action)
+        button.addAction(UIAction { [weak self] _ in
+            guard let self, keyHapticsEnabled else { return }
+            keyFeedback.impactOccurred()
+            keyFeedback.prepare()
+        }, for: .touchDown)
+        return button
     }
 
     private func updateKeyboardHeight() {
@@ -497,6 +519,39 @@ final class KeyboardViewController: UIInputViewController {
         cancelDraftForEdit()
         draft.recordInsertion(text, at: snapshot())
         textDocumentProxy.insertText(text)
+    }
+
+    @objc private func handleDeleteHold(_ recognizer: UILongPressGestureRecognizer) {
+        switch recognizer.state {
+        case .began:
+            stopRepeatingDelete()
+            guard isKeyboardVisible else { return }
+            let initial = snapshot()
+            let target: DeleteRepeatTarget = correctionText == nil ? .draft(initial.document) : .correction
+            guard target.canRepeat(in: initial, correction: correctionText) else { return }
+            delete()
+            deleteRepeatTask = Task { [weak self] in
+                while !Task.isCancelled {
+                    do { try await Task.sleep(for: .milliseconds(95)) } catch { return }
+                    guard let self, isKeyboardVisible,
+                          target.canRepeat(in: snapshot(), correction: correctionText) else { return }
+                    delete()
+                }
+            }
+        case .changed:
+            if let button = recognizer.view, !button.bounds.contains(recognizer.location(in: button)) {
+                stopRepeatingDelete()
+            }
+        case .ended, .cancelled, .failed:
+            stopRepeatingDelete()
+        default:
+            break
+        }
+    }
+
+    private func stopRepeatingDelete() {
+        deleteRepeatTask?.cancel()
+        deleteRepeatTask = nil
     }
 
     private func delete() {

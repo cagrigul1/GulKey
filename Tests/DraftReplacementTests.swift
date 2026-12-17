@@ -158,6 +158,23 @@ final class DraftReplacementTests: XCTestCase {
         XCTAssertTrue(latest.isCurrent(revision: 11, document: document, enabled: true))
     }
 
+    func testDeleteRepeatStopsAtTheStartAndCannotDeleteInAnotherDocument() {
+        let target = DeleteRepeatTarget.draft(document)
+        XCTAssertTrue(target.canRepeat(in: snapshot(before: "merhaba"), correction: nil))
+        XCTAssertTrue(target.canRepeat(in: snapshot(selection: "selam"), correction: nil))
+        XCTAssertFalse(target.canRepeat(in: snapshot(before: "", after: "merhaba"), correction: nil))
+        XCTAssertFalse(target.canRepeat(in: snapshot(before: "merhaba"), correction: "düzeltme"))
+        let other = DraftSnapshot(document: UUID(), before: "mesaj", selection: nil, after: nil, hasText: true)
+        XCTAssertFalse(target.canRepeat(in: other, correction: nil))
+    }
+
+    func testDeleteRepeatInCorrectionDoesNotFallThroughToTheChatDraft() {
+        let target = DeleteRepeatTarget.correction
+        XCTAssertTrue(target.canRepeat(in: snapshot(), correction: "ç"))
+        XCTAssertFalse(target.canRepeat(in: snapshot(before: "sohbet"), correction: ""))
+        XCTAssertFalse(target.canRepeat(in: snapshot(before: "sohbet"), correction: nil))
+    }
+
     private func snapshot(before: String? = nil, selection: String? = nil, after: String? = nil, hasText: Bool = true) -> DraftSnapshot {
         DraftSnapshot(document: document, before: before, selection: selection, after: after, hasText: hasText)
     }

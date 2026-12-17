@@ -169,3 +169,19 @@ struct ClipboardTranslations {
         return Ticket(revision: revision, document: document)
     }
 }
+
+
+enum DeleteRepeatTarget: Equatable {
+    case draft(UUID)
+    case correction
+
+    func canRepeat(in draft: DraftSnapshot, correction: String?) -> Bool {
+        switch self {
+        case .draft(let document):
+            return correction == nil && document == draft.document
+                && (draft.before?.isEmpty == false || draft.selection?.isEmpty == false)
+        case .correction:
+            return correction?.isEmpty == false
+        }
+    }
+}
