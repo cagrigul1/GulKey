@@ -14,6 +14,7 @@ jobs:
   build:
     type: build
     image: macos-tahoe-26.5-xcode-26.6
+    environment: preview
     params:
       platform: ios
       builder: xcode
@@ -22,3 +23,23 @@ jobs:
       xcode_project_file: GulKey.xcodeproj
       xcode_scheme: GulKey
       xcode_configuration: Release
+    hooks:
+      after_checkout:
+        - name: Test GulKey core and configure preview service
+          run: |
+            set -euo pipefail
+            swift test
+            python3 - <<'PY'
+            import os, re
+            from pathlib import Path
+
+            token = Path(os.environ["GULKEY_PREVIEW_TOKEN_FILE"]).read_text().strip()
+            if re.fullmatch(r"[0-9a-f]{64}", token) is None:
+                raise SystemExit("Invalid GulKey preview credential")
+            path = Path("Shared/Languages.swift")
+            source = path.read_text()
+            marker = "GULKEY_PREVIEW_TOKEN_PLACEHOLDER"
+            if source.count(marker) != 1:
+                raise SystemExit("Expected one preview credential marker")
+            path.write_text(source.replace(marker, token))
+            PY

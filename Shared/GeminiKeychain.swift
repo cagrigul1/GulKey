@@ -2,12 +2,12 @@ import Foundation
 import Security
 
 @MainActor
-enum GeminiKeychain {
+enum TranslationPreferences {
     enum Failure: LocalizedError {
         case unavailable
 
         var errorDescription: String? {
-            "Gemini anahtarlığına erişilemedi. Kurulum ve imzalama ayarlarını kontrol et."
+            "GulKey tercihleri saklanamadı."
         }
     }
 
@@ -19,31 +19,37 @@ enum GeminiKeychain {
         kSecAttrSynchronizable as String: false
     ]
 
-    private static let apiKeyAccount = "personal-api-key"
-    private static let automaticClipboardAccount = "automatic-cloud-clipboard"
-
-    static func read() throws -> String? {
-        try read(account: apiKeyAccount)
+    static var automaticClipboard: Bool {
+        (try? read(account: "automatic-online-clipboard")) == "allowed"
     }
 
-    static func save(_ key: String) throws {
-        try save(key, account: apiKeyAccount)
+    static func setAutomaticClipboard(_ enabled: Bool) -> Bool {
+        do {
+            if enabled {
+                try save("allowed", account: "automatic-online-clipboard")
+            } else {
+                try remove(account: "automatic-online-clipboard")
+            }
+            return true
+        } catch {
+            return false
+        }
     }
 
-    static func remove() throws {
-        try remove(account: automaticClipboardAccount)
-        try remove(account: apiKeyAccount)
+    static func corrections() -> [TranslationCorrection] {
+        guard let stored = try? read(account: "personal-translation-corrections"),
+              let data = stored.data(using: .utf8) else { return [] }
+        return (try? JSONDecoder().decode([TranslationCorrection].self, from: data)) ?? []
     }
 
-    static func automaticClipboardAllowed() throws -> Bool {
-        try read(account: automaticClipboardAccount) == "allowed"
-    }
-
-    static func setAutomaticClipboardAllowed(_ allowed: Bool) throws {
-        if allowed {
-            try save("allowed", account: automaticClipboardAccount)
-        } else {
-            try remove(account: automaticClipboardAccount)
+    static func remember(_ correction: TranslationCorrection) -> Bool {
+        do {
+            let values = TranslationCorrection.record(correction, in: corrections())
+            let data = try JSONEncoder().encode(values)
+            try save(String(decoding: data, as: UTF8.self), account: "personal-translation-corrections")
+            return true
+        } catch {
+            return false
         }
     }
 

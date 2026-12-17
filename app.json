@@ -27,6 +27,12 @@
         },
         "projectId": "2466ceb9-bfa3-450d-b976-e3136f7477b8"
       }
+    },
+    "plugins": [
+      "expo-router"
+    ],
+    "web": {
+      "output": "server"
     }
   }
 }

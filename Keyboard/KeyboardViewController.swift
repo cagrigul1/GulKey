@@ -1,5 +1,3 @@
-import NaturalLanguage
-import Translation
 import UIKit
 
 final class KeyboardViewController: UIInputViewController {
@@ -34,6 +32,8 @@ final class KeyboardViewController: UIInputViewController {
     private var clipboardTask: Task<Void, Never>?
     private var translationTask: Task<Void, Never>?
     private var requestID: UUID?
+    private var lastCorrection: TranslationCorrection?
+    private var correctionText: String?
     private var isKeyboardVisible = false
 
     override func viewDidLoad() {
@@ -45,19 +45,13 @@ final class KeyboardViewController: UIInputViewController {
             clipboardSourceLanguage = .init(identifier: stored)
         }
         buildInterface()
-        Task { [weak self] in
-            let supported = await Languages.supported()
-            guard let self, !supported.isEmpty else { return }
-            source = supported.first { Languages.matches($0, self.source) } ?? supported[0]
-            target = supported.first { Languages.matches($0, self.target) }
-                ?? supported.first { !Languages.matches($0, self.source) } ?? source
-            readingLanguage = supported.first { Languages.matches($0, self.readingLanguage) } ?? source
-            if let selected = clipboardSourceLanguage {
-                clipboardSourceLanguage = supported.first { Languages.matches($0, selected) }
-            }
-            languages = supported
-            updateMenus()
+        source = languages.first { Languages.matches($0, source) } ?? Languages.turkish
+        target = languages.first { Languages.matches($0, target) } ?? Languages.english
+        readingLanguage = languages.first { Languages.matches($0, readingLanguage) } ?? Languages.turkish
+        if let selected = clipboardSourceLanguage {
+            clipboardSourceLanguage = languages.first { Languages.matches($0, selected) }
         }
+        updateMenus()
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -74,11 +68,16 @@ final class KeyboardViewController: UIInputViewController {
         clipboardTask?.cancel()
         cancelTranslation()
         draft = DraftReplacement()
+        correctionText = nil
         show("Çevirmek için yaz veya sohbet kutusunda metni seç.")
     }
 
     private func buildInterface() {
-        view.backgroundColor = .secondarySystemBackground
+        view.backgroundColor = UIColor { traits in
+            traits.userInterfaceStyle == .dark
+                ? UIColor(red: 0.10, green: 0.13, blue: 0.16, alpha: 1)
+                : UIColor(red: 0.89, green: 0.93, blue: 0.95, alpha: 1)
+        }
         view.tintColor = UIColor { traits in
             traits.userInterfaceStyle == .dark
                 ? UIColor(red: 0.56, green: 0.89, blue: 0.81, alpha: 1)
@@ -137,7 +136,7 @@ final class KeyboardViewController: UIInputViewController {
         message.textContainerInset = UIEdgeInsets(top: 5, left: 5, bottom: 5, right: 5)
         message.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         preview.addArrangedSubview(message)
-        message.heightAnchor.constraint(equalToConstant: 49).isActive = true
+        message.heightAnchor.constraint(equalToConstant: 40).isActive = true
 
         configure(insertButton, title: "Ekle", style: .tinted())
         insertButton.addAction(UIAction { [weak self] _ in self?.insertClipboardResult() }, for: .touchUpInside)
@@ -158,7 +157,8 @@ final class KeyboardViewController: UIInputViewController {
         var configuration = style
         configuration.title = title
         configuration.cornerStyle = .medium
-        configuration.contentInsets = .init(top: 1, leading: 5, bottom: 1, trailing: 5)
+        configuration.contentInsets = .init(top: 1, leading: 3, bottom: 1, trailing: 3)
+        configuration.titleLineBreakMode = .byClipping
         button.configuration = configuration
     }
 
@@ -188,19 +188,29 @@ final class KeyboardViewController: UIInputViewController {
             }
         ])
 
-        let automatic = preferences.bool(forKey: "automaticClipboard")
-        optionsButton.menu = UIMenu(children: [
+        let automatic = TranslationPreferences.automaticClipboard
+        var actions = [
             UIAction(title: "Otomatik pano çevirisi", state: automatic ? .on : .off) { [weak self] _ in
                 self?.toggleAutomaticClipboard()
-            },
-            UIAction(title: "Pano erişimi") { [weak self] _ in
-                guard let self else { return }
-                cancelTranslation()
-                show(hasFullAccess
-                    ? "Otomatik pano çevirisi klavye ekrandayken çalışır. Gemini için uygulamadaki pano iznini de aç."
-                    : "Panoyu kullanmak için Ayarlar’dan GulKey’e Tam Erişim ver.")
             }
-        ])
+        ]
+        if correctionText != nil {
+            actions += [
+                UIAction(title: "Düzeltme metnini temizle") { [weak self] _ in
+                    self?.correctionText = ""
+                    self?.updateCorrectionPreview()
+                },
+                UIAction(title: "Düzeltmeyi iptal et") { [weak self] _ in
+                    self?.correctionText = nil
+                    self?.show("Düzeltme iptal edildi.")
+                }
+            ]
+        } else if lastCorrection != nil {
+            actions.append(UIAction(title: "Çeviriyi düzelt") { [weak self] _ in
+                self?.beginCorrection()
+            })
+        }
+        optionsButton.menu = UIMenu(children: actions)
         pasteControl.isHidden = !hasFullAccess
     }
 
@@ -268,15 +278,22 @@ final class KeyboardViewController: UIInputViewController {
         let characters: [String]
         switch page {
         case .letters:
-            characters = ["qwertyuıop", "asdfghjklş", "zxcvbnmöçüği"]
+            characters = ["qwertyuıopğü", "asdfghjklşi", "zxcvbnmöç"]
         case .numbers:
             characters = ["1234567890", "-/:;()₺&@“", ".,?!’+%#"]
         case .symbols:
             characters = ["[]{}#%^*+=", "_\\|~<>€£$¥", ".,?!'…•\""]
         }
 
-        for line in characters {
+        for (index, line) in characters.enumerated() {
             let row = makeKeyRow()
+            if index == 2 {
+                let shift = key(page == .letters ? (uppercase ? "⇪" : "⇧") : (page == .numbers ? "#+=" : "123"), special: true) { [weak self] in
+                    self?.toggleShiftOrSymbols()
+                }
+                shift.accessibilityLabel = page == .letters ? "Büyük harf" : "Sayı ve simgeleri değiştir"
+                row.addArrangedSubview(shift)
+            }
             for character in line {
                 let value = String(character)
                 let output = uppercase && page == .letters
@@ -288,6 +305,11 @@ final class KeyboardViewController: UIInputViewController {
                     uppercase = false
                     rebuildKeys()
                 })
+            }
+            if index == 2 {
+                let delete = key("⌫", special: true) { [weak self] in self?.delete() }
+                delete.accessibilityLabel = "Sil"
+                row.addArrangedSubview(delete)
             }
             keys.addArrangedSubview(row)
         }
@@ -302,31 +324,19 @@ final class KeyboardViewController: UIInputViewController {
             globe.addTarget(self, action: #selector(handleInputModeList(from:with:)), for: .allTouchEvents)
             bottom.addArrangedSubview(globe)
         }
-        bottom.addArrangedSubview(key(page == .letters ? "123" : "ABC") { [weak self] in
+        bottom.addArrangedSubview(key(page == .letters ? "123" : "ABC", special: true) { [weak self] in
             guard let self else { return }
             page = page == .letters ? .numbers : .letters
-            rebuildKeys()
-        })
-        bottom.addArrangedSubview(key(page == .letters ? (uppercase ? "⇪" : "⇧") : (page == .numbers ? "#+=" : "123")) { [weak self] in
-            guard let self else { return }
-            switch page {
-            case .letters: uppercase.toggle()
-            case .numbers: page = .symbols
-            case .symbols: page = .numbers
-            }
             rebuildKeys()
         })
         let space = key("Boşluk") { [weak self] in self?.type(" ") }
         space.setContentHuggingPriority(.defaultLow, for: .horizontal)
         bottom.addArrangedSubview(space)
-        let delete = key("⌫") { [weak self] in self?.delete() }
-        delete.accessibilityLabel = "Sil"
-        bottom.addArrangedSubview(delete)
-        let newline = key("↵") { [weak self] in self?.type("\n") }
+        let newline = key("↵", special: true) { [weak self] in self?.type("\n") }
         newline.accessibilityLabel = "Yeni satır"
         bottom.addArrangedSubview(newline)
         for case let button as UIButton in bottom.arrangedSubviews where button !== space {
-            button.widthAnchor.constraint(equalToConstant: 39).isActive = true
+            button.widthAnchor.constraint(equalToConstant: 46).isActive = true
         }
         keys.addArrangedSubview(bottom)
     }
@@ -338,10 +348,33 @@ final class KeyboardViewController: UIInputViewController {
         return row
     }
 
-    private func key(_ title: String, action: @escaping () -> Void) -> UIButton {
+    private func toggleShiftOrSymbols() {
+        switch page {
+        case .letters: uppercase.toggle()
+        case .numbers: page = .symbols
+        case .symbols: page = .numbers
+        }
+        rebuildKeys()
+    }
+
+    private func key(_ title: String, special: Bool = false, action: @escaping () -> Void) -> UIButton {
         var style = UIButton.Configuration.filled()
-        style.baseBackgroundColor = .systemBackground
+        style.baseBackgroundColor = UIColor { traits in
+            if special {
+                return traits.userInterfaceStyle == .dark
+                    ? UIColor(red: 0.24, green: 0.33, blue: 0.39, alpha: 1)
+                    : UIColor(red: 0.79, green: 0.87, blue: 0.91, alpha: 1)
+            }
+            return traits.userInterfaceStyle == .dark
+                ? UIColor(red: 0.20, green: 0.25, blue: 0.29, alpha: 1)
+                : .white
+        }
         style.baseForegroundColor = .label
+        style.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var outgoing = incoming
+            outgoing.font = .systemFont(ofSize: title.count > 1 ? 13 : 19, weight: .medium)
+            return outgoing
+        }
         return makeButton(title, style: style, action: action)
     }
 
@@ -378,18 +411,31 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func type(_ text: String) {
+        if let correctionText {
+            if correctionText.utf16.count + text.utf16.count <= 2400 {
+                self.correctionText = correctionText + text
+                updateCorrectionPreview()
+            }
+            return
+        }
         cancelDraftForEdit()
         draft.recordInsertion(text, at: snapshot())
         textDocumentProxy.insertText(text)
     }
 
     private func delete() {
+        if let correctionText {
+            self.correctionText = String(correctionText.dropLast())
+            updateCorrectionPreview()
+            return
+        }
         cancelDraftForEdit()
         draft.recordDeletion(at: snapshot())
         textDocumentProxy.deleteBackward()
     }
 
     private func translateDraft() {
+        guard correctionText == nil else { return }
         switch draft.decision(at: snapshot()) {
         case .empty:
             cancelTranslation()
@@ -404,7 +450,7 @@ final class KeyboardViewController: UIInputViewController {
                     keyboard.show("Taslak değişti. Çevir’e tekrar dokun.")
                     return
                 }
-                guard let replacement = plan.replacement(from: result, at: current) else {
+                guard let replacement = plan.replacement(from: result.translation, at: current) else {
                     keyboard.show("Çeviri boş döndü. Taslak korunuyor.")
                     return
                 }
@@ -415,13 +461,14 @@ final class KeyboardViewController: UIInputViewController {
                 }
                 proxy.insertText(replacement)
                 keyboard.draft.recordTranslation(replacement, for: plan)
-                keyboard.show("Çeviri yazı kutusunda. Hazır olduğunda gönder.")
+                keyboard.show("Çeviri yazı kutusunda.")
+                keyboard.offerCorrection(for: plan.text, to: Languages.code(keyboard.target), result: result)
             }
         }
     }
 
     override func paste(itemProviders: [NSItemProvider]) {
-        guard hasFullAccess,
+        guard correctionText == nil, hasFullAccess,
               let provider = itemProviders.first(where: { $0.canLoadObject(ofClass: NSString.self) }) else {
             show("Panoda çevrilecek metin yok.")
             return
@@ -449,28 +496,32 @@ final class KeyboardViewController: UIInputViewController {
             show("Panoyu kullanmak için Ayarlar’dan GulKey’e Tam Erişim ver.")
             return
         }
-        let enabled = !preferences.bool(forKey: "automaticClipboard")
-        preferences.set(enabled, forKey: "automaticClipboard")
+        guard correctionText == nil else { return }
+        let enabled = !TranslationPreferences.automaticClipboard
+        guard TranslationPreferences.setAutomaticClipboard(enabled) else {
+            show("Pano tercihi kaydedilemedi.")
+            return
+        }
         updateMenus()
         watchClipboard()
-        show(enabled ? "Klavye açıkken pano çevirisi yapılır. Gemini için uygulamadaki pano izni de gerekir." : "Otomatik pano çevirisi kapalı.")
+        show(enabled ? "Klavye açıkken yeni pano metni çeviri servisine gönderilir." : "Otomatik pano çevirisi kapalı.")
     }
 
     private func watchClipboard() {
         clipboardTask?.cancel()
-        guard isKeyboardVisible, hasFullAccess, preferences.bool(forKey: "automaticClipboard") else { return }
+        guard isKeyboardVisible, hasFullAccess, TranslationPreferences.automaticClipboard else { return }
         clipboardChange = UIPasteboard.general.changeCount
         clipboardTask = Task { [weak self] in
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .milliseconds(750)) } catch { return }
-                guard let self, isKeyboardVisible, hasFullAccess else { return }
+                guard let self, isKeyboardVisible, hasFullAccess, TranslationPreferences.automaticClipboard else { return }
                 checkClipboard()
             }
         }
     }
 
     private func checkClipboard() {
-        guard pendingDraft == nil, viewIfLoaded?.window != nil else { return }
+        guard pendingDraft == nil, correctionText == nil, viewIfLoaded?.window != nil else { return }
         let pasteboard = UIPasteboard.general
         let change = pasteboard.changeCount
         guard clipboardChange != change else { return }
@@ -492,33 +543,49 @@ final class KeyboardViewController: UIInputViewController {
             show("Panoda çevrilecek metin yok.")
             return
         }
-        let detected = clipboardSourceLanguage == nil
-            ? NLLanguageRecognizer.dominantLanguage(for: text)?.rawValue
-            : nil
-        let clipboardSource = clipboardSourceLanguage ?? resolvedClipboardLanguage(detected)
-        let detectsCloudLanguage = clipboardSourceLanguage == nil
-            && Languages.requiresCloudDetection(text, recognizedCode: detected, target: readingLanguage)
-        let usesCloud = detectsCloudLanguage || Languages.route(from: clipboardSource, to: readingLanguage) == .gemini
-        if automaticChange != nil && usesCloud {
-            guard (try? GeminiKeychain.automaticClipboardAllowed()) == true else {
-                show("Gemini ile otomatik çeviri için uygulamada pano iznini aç veya pano simgesine dokun.")
-                return
-            }
-        }
-        startTranslation(
-            text, from: clipboardSource, to: readingLanguage, detectsCloudLanguage: detectsCloudLanguage
-        ) { keyboard, result in
+        let to = readingLanguage
+        startTranslation(text, from: clipboardSourceLanguage, to: to) { keyboard, result in
             if let automaticChange, UIPasteboard.general.changeCount != automaticChange { return }
-            keyboard.show(result, insertable: true)
+            keyboard.show(result.translation, insertable: true)
+            keyboard.offerCorrection(for: text, to: Languages.code(to), result: result)
         }
     }
 
-    private func resolvedClipboardLanguage(_ code: String?) -> Locale.Language {
-        guard let code, target.languageCode?.identifier != code else { return target }
-        return languages.first { $0.languageCode?.identifier == code } ?? target
+    private func offerCorrection(for text: String, to: String, result: CloudTranslation.Result) {
+        lastCorrection = .init(from: result.sourceLanguage, to: to, source: text, translation: result.translation)
+        updateMenus()
+    }
+
+    private func beginCorrection() {
+        guard let lastCorrection else { return }
+        cancelTranslation()
+        clipboardResult = nil
+        correctionText = lastCorrection.translation
+        updateMenus()
+        updateCorrectionPreview()
+    }
+
+    private func updateCorrectionPreview() {
+        message.text = correctionText
+        message.accessibilityLabel = "Düzeltme metni"
+        configure(insertButton, title: "Hatırla", style: .tinted())
+        insertButton.isHidden = false
     }
 
     private func insertClipboardResult() {
+        if let correctionText, let lastCorrection {
+            let corrected = correctionText.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !corrected.isEmpty else { return }
+            let saved = TranslationPreferences.remember(.init(
+                from: lastCorrection.from, to: lastCorrection.to,
+                source: lastCorrection.source, translation: corrected
+            ))
+            if saved {
+                self.correctionText = nil
+                show("Tercihin kaydedildi.")
+            }
+            return
+        }
         guard let clipboardResult else { return }
         type(clipboardResult)
         show("Çeviri yazı kutusuna eklendi.")
@@ -529,28 +596,19 @@ final class KeyboardViewController: UIInputViewController {
         from inputLanguage: Locale.Language? = nil,
         to outputLanguage: Locale.Language? = nil,
         draftPlan: DraftReplacement.Plan? = nil,
-        detectsCloudLanguage: Bool = false,
-        onSuccess: @escaping (KeyboardViewController, String) -> Void
+        onSuccess: @escaping (KeyboardViewController, CloudTranslation.Result) -> Void
     ) {
         cancelTranslation()
         let id = UUID()
         requestID = id
         pendingDraft = draftPlan
-        let from = inputLanguage ?? source
+        let from = draftPlan == nil ? inputLanguage : source
         let to = outputLanguage ?? target
         let allowsCloudAccess = hasFullAccess
         show("Çevriliyor…")
         translationTask = Task { [weak self] in
             do {
-                let result: String
-                if detectsCloudLanguage {
-                    let key = try geminiTranslationKey(allowsCloudAccess: allowsCloudAccess)
-                    result = try await GeminiTranslation.detectAndTranslateClipboard(text, key: key)
-                } else {
-                    result = try await translateMessage(
-                        text, from: from, to: to, allowsCloudAccess: allowsCloudAccess
-                    )
-                }
+                let result = try await translateMessage(text, from: from, to: to, allowsCloudAccess: allowsCloudAccess)
                 guard !Task.isCancelled, let self, requestID == id else { return }
                 requestID = nil
                 pendingDraft = nil
@@ -559,8 +617,7 @@ final class KeyboardViewController: UIInputViewController {
                 guard !Task.isCancelled, let self, requestID == id else { return }
                 requestID = nil
                 pendingDraft = nil
-                let reason = (error as? LocalizedError)?.errorDescription
-                show(reason ?? "Çeviri yapılamadı. Dil çiftini kontrol edip tekrar dene.")
+                show(error.localizedDescription)
             }
         }
     }
@@ -573,9 +630,13 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func show(_ text: String, insertable: Bool = false) {
+        lastCorrection = nil
         clipboardResult = insertable ? text : nil
+        configure(insertButton, title: "Ekle", style: .tinted())
+        message.accessibilityLabel = nil
         message.text = text
         message.contentOffset = .zero
         insertButton.isHidden = !insertable
+        updateMenus()
     }
 }
