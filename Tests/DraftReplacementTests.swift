@@ -126,7 +126,7 @@ final class DraftReplacementTests: XCTestCase {
             at: snapshot(before: "A", selection: "before", after: "Z")
         ) else { return XCTFail("Expected a selection") }
         XCTAssertNil(plan.undo(after: "hello", at: snapshot(before: "ello", after: "Z")))
-        XCTAssertNil(plan.undo(after: "\\u{0301}", at: snapshot(before: "A\\u{0301}", after: "Z")))
+        XCTAssertNil(plan.undo(after: "\u{0301}", at: snapshot(before: "A\u{0301}", after: "Z")))
     }
 
     func testUndoSupportsASelectionAtTheStartOfTheDocument() throws {
