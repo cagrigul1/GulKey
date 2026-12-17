@@ -2,18 +2,16 @@
 
 iPhone ve iPad için Türkçe arayüzlü bir çeviri klavyesi. iOS 26 ve iPadOS 26 veya üzerini hedefler. Çeviri için Apple’ın cihaz içi Translation altyapısını ve yüksek doğruluk stratejisini kullanır. iOS ve iPadOS 26.4 veya üzerinde yüksek doğruluk modu, cihaz desteklediğinde ve Apple Intelligence açık olduğunda kullanılır. Diğer durumlarda Apple’ın standart çevirisi devreye girer. Türkçeyle Farsça, Kurmancî ve Soranî arasında kişisel Gemini API anahtarıyla Gemini 3.5 Flash-Lite kullanır. Türkçe ↔ İngilizce ve Türkçe ↔ Rusça Apple’ın cihaz içi çevirisiyle çalışır.
 
-## Windows ile Codemagic ve TestFlight
+## Windows ile Codemagic ve Ad Hoc kurulum
 
-1. Depo kökünde `codemagic.yaml` ve `GulKey.xcodeproj` yan yana durmalı. Depoyu Codemagic’e ekle ve YAML yapılandırmasını seç.
-2. TestFlight iş akışı Apple Developer Portal bağlantısı olarak `codemagic-ngfishing`, GulKey’ye özel Apple Distribution anahtarı için Codemagic `gulkey_signing` grubundaki `GULKEY_CERTIFICATE_PRIVATE_KEY` değişkenini kullanır. Başka bir Apple takımına geçersen bu referansları o takıma göre ayarla.
-3. İş akışı `com.dildendile.translate` ve `com.dildendile.translate.keyboard` kimliklerini kontrol eder. Eksik kimlikleri ve App Store profillerini bağlı Apple takımında oluşturur. İki hedef aynı sertifikayla imzalanır.
-4. [App Store Connect](https://appstoreconnect.apple.com/) içinde **Apps → + → New App** ile `com.dildendile.translate` kimliğini kullanan **GulKey** uygulama kaydı oluşturulmuş olmalı. Klavye uzantısı için ayrı bir App Store uygulama kaydı gerekmez.
-5. Codemagic’te **Start new build → GulKey - TestFlight** akışını çalıştır. Xcode 26.5 derlemeyi Mac üzerinde yapar ve imzalı IPA’yı App Store Connect’e yükler. Apple işledikten sonra **TestFlight → Internal Testing** bölümünde derlemeyi grubuna ekle. iPhone ve iPad’de TestFlight uygulamasıyla kur.
-6. Testten sonra **App Store** bölümünde sürüm kaydına uygun derlemeyi seç. Mağaza bilgilerini, ekran görüntülerini ve gizlilik alanlarını doldurup incelemeye gönder. YAML, yüklenen derlemeyi mağaza incelemesine otomatik göndermez. Test için yüklenen IPA, aynı sürümü yayına göndermek için de seçilebilir.
+1. Codemagic’te GulKey deposunu aç ve **Start new build → GulKey - Ad Hoc** akışını seç.
+2. Kurulum yapılacak iPhone veya iPad Apple Developer hesabında UDID’siyle kayıtlı olmalı. Yeni bir cihaz eklediğinde GulKey uygulaması ve klavyesi için kullanılan Ad Hoc profillerine cihazı dahil edip yeniden build al.
+3. İş akışı mevcut Apple Developer Portal bağlantısını ve Codemagic’teki `gulkey_signing` grubunu kullanır. `com.dildendile.translate` ve `com.dildendile.translate.keyboard` için ayrı Ad Hoc profilleri hazırlar ve iki hedefi aynı dağıtım sertifikasıyla imzalar.
+4. Build tamamlandığında Codemagic’in build sayfasındaki kurulum QR kodunu kayıtlı iPhone veya iPad ile okut. İmzalı `GulKey.ipa` dosyası da aynı sayfadaki **Artifacts** bölümünde bulunur.
 
-Akış, her çalıştırmada Codemagic’in proje derleme sayısını iki hedefin de build numarası olarak kullanır. Daha önce aynı uygulama sürümüne daha yüksek build numarasıyla yükleme yapıldıysa `--archive-xcargs` içindeki numarayı artır.
+Akış, Codemagic’in proje derleme sayısını iki hedefin de build numarası olarak kullanır.
 
-[Codemagic imzalı iOS derlemesi](https://docs.codemagic.io/yaml-quick-start/first-signed-build/) · [Apple derleme yükleme kılavuzu](https://developer.apple.com/help/app-store-connect/manage-builds/upload-builds)
+[Apple Ad Hoc profil kılavuzu](https://developer.apple.com/help/account/provisioning-profiles/create-an-ad-hoc-provisioning-profile/)
 
 ## Xcode ile yerel kurulum
 
@@ -38,7 +36,7 @@ Akış, her çalıştırmada Codemagic’in proje derleme sayısını iki hedefi
 
 `swift test` komutu dil yönlendirmesi, Gemini API istek ve hata kuralları ile taslak değiştirme regresyon testlerini çalıştırır. Otomatik testler gerçek bir Gemini anahtarı kullanmaz. Codemagic bu testleri arşiv oluşturmadan önce çalıştırır.
 
-iPhone ve iPad’de TestFlight üzerinden şu akışları doğrula.
+Ad Hoc kurulumunu tamamlayınca kayıtlı iPhone veya iPad’de şu akışları doğrula.
 
 | Akış | Beklenen davranış |
 | --- | --- |
@@ -55,4 +53,4 @@ iPhone ve iPad’de TestFlight üzerinden şu akışları doğrula.
 | İnterneti veya Tam Erişimi kapat, anahtarı kaldır ya da geçersiz bir test anahtarı kullanıp taslağı çevirmeyi dene | Hata görünür. Yazdığın ya da seçtiğin taslak korunur. |
 | İngilizce ve Rusça çevirisini Gemini anahtarı olmadan dene | Dil paketleri hazırsa çeviri Apple üzerinden cihazda çalışır. |
 
-İlk TestFlight denemesinde çeviri kalitesini, Apple Intelligence’ın açık ve kapalı olduğu cihazlarda Türkçe–İngilizce üzerinden ayrı ayrı değerlendir.
+İlk cihaz denemesinde çeviri kalitesini, Apple Intelligence’ın açık ve kapalı olduğu cihazlarda Türkçe–İngilizce üzerinden ayrı ayrı değerlendir.
