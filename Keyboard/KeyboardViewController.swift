@@ -96,22 +96,34 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func buildInterface() {
-        view.backgroundColor = UIColor { traits in
-            traits.userInterfaceStyle == .dark
-                ? UIColor(red: 0.10, green: 0.13, blue: 0.16, alpha: 1)
-                : UIColor(red: 0.89, green: 0.93, blue: 0.95, alpha: 1)
-        }
-        view.tintColor = UIColor { traits in
-            traits.userInterfaceStyle == .dark
-                ? UIColor(red: 0.56, green: 0.89, blue: 0.81, alpha: 1)
-                : UIColor(red: 0.03, green: 0.35, blue: 0.30, alpha: 1)
-        }
+        view.backgroundColor = .clear
+        view.tintColor = UIColor(red: 0.68, green: 1, blue: 0.80, alpha: 1)
+
+        let glass = UIGlassEffect(style: .regular)
+        glass.tintColor = UIColor(red: 0.02, green: 0.58, blue: 0.32, alpha: 1)
+        let panel = UIVisualEffectView(effect: glass)
+        panel.translatesAutoresizingMaskIntoConstraints = false
+        panel.isUserInteractionEnabled = false
+        panel.clipsToBounds = true
+        panel.layer.cornerCurve = .continuous
+        panel.layer.cornerRadius = 24
+        panel.layer.borderWidth = 1
+        panel.layer.borderColor = UIColor(red: 0.58, green: 0.96, blue: 0.72, alpha: 0.30).cgColor
+        // A dark emerald backing keeps the controls readable against light host apps.
+        panel.contentView.backgroundColor = UIColor(red: 0.03, green: 0.24, blue: 0.15, alpha: 0.73)
+        view.addSubview(panel)
+        NSLayoutConstraint.activate([
+            panel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 2),
+            panel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -2),
+            panel.topAnchor.constraint(equalTo: view.topAnchor, constant: 2),
+            panel.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -1),
+        ])
 
         root.axis = .vertical
         root.spacing = CGFloat(TurkishKeyboardLayout.sectionSpacing)
         root.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(root)
-        let height = view.heightAnchor.constraint(equalToConstant: CGFloat(keyLayout.height(rowCount: 5, showsPreview: false)))
+        let height = view.heightAnchor.constraint(equalToConstant: CGFloat(keyLayout.height(rowCount: 4, showsPreview: false)))
         height.priority = .defaultHigh
         keyboardHeight = height
         let side = CGFloat(TurkishKeyboardLayout.horizontalInset)
@@ -160,10 +172,10 @@ final class KeyboardViewController: UIInputViewController {
         resultHeight.priority = .defaultHigh
         previewHeight = resultHeight
         resultHeight.isActive = true
-        message.backgroundColor = .tertiarySystemBackground
+        message.backgroundColor = UIColor(white: 0, alpha: 0.28)
         message.layer.cornerRadius = 9
         message.font = .preferredFont(forTextStyle: .footnote)
-        message.textColor = .label
+        message.textColor = .white
         message.isEditable = false
         message.isSelectable = false
         message.textContainerInset = UIEdgeInsets(top: 5, left: 5, bottom: 5, right: 5)
@@ -322,6 +334,11 @@ final class KeyboardViewController: UIInputViewController {
 
         for (index, line) in characters.enumerated() {
             let row = makeKeyRow()
+            if index == 1 {
+                row.isLayoutMarginsRelativeArrangement = true
+                let inset = CGFloat(keyLayout.secondRowInset)
+                row.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 0, leading: inset, bottom: 0, trailing: inset)
+            }
             if index == 2 {
                 let shift = key(page == .letters ? (uppercase ? "⇪" : "⇧") : (page == .numbers ? "#+=" : "123"), special: true) { [weak self] in
                     self?.toggleShiftOrSymbols()
@@ -334,8 +351,7 @@ final class KeyboardViewController: UIInputViewController {
                 let output = uppercase && page == .letters
                     ? value.uppercased(with: Locale(identifier: "tr"))
                     : value
-                let accentRow = page == .letters && keyLayout.usesTurkishRow && index == 3
-                row.addArrangedSubview(key(output, special: accentRow) { [weak self] in
+                row.addArrangedSubview(key(output) { [weak self] in
                     self?.type(output)
                     guard let self, uppercase, page == .letters else { return }
                     uppercase = false
@@ -396,22 +412,17 @@ final class KeyboardViewController: UIInputViewController {
 
     private func key(_ title: String, special: Bool = false, action: @escaping () -> Void) -> UIButton {
         var style = UIButton.Configuration.filled()
-        style.baseBackgroundColor = UIColor { traits in
-            if special {
-                return traits.userInterfaceStyle == .dark
-                    ? UIColor(red: 0.24, green: 0.33, blue: 0.39, alpha: 1)
-                    : UIColor(red: 0.79, green: 0.87, blue: 0.91, alpha: 1)
-            }
-            return traits.userInterfaceStyle == .dark
-                ? UIColor(red: 0.20, green: 0.25, blue: 0.29, alpha: 1)
-                : .white
-        }
-        style.baseForegroundColor = .label
-        style.background.backgroundInsets = NSDirectionalEdgeInsets(top: 2, leading: 2, bottom: 2, trailing: 2)
+        style.baseBackgroundColor = special
+            ? UIColor(red: 0.11, green: 0.34, blue: 0.25, alpha: 0.97)
+            : UIColor(red: 0.25, green: 0.42, blue: 0.33, alpha: 0.92)
+        style.baseForegroundColor = .white
+        style.background.strokeColor = UIColor(red: 0.74, green: 1, blue: 0.86, alpha: 0.20)
+        style.background.strokeWidth = 0.75
+        style.background.backgroundInsets = NSDirectionalEdgeInsets(top: 3, leading: 2, bottom: 3, trailing: 2)
         let fontSize = title.count > 1 ? 15 : CGFloat(keyLayout.letterSize)
         style.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
             var outgoing = incoming
-            outgoing.font = .systemFont(ofSize: fontSize, weight: .medium)
+            outgoing.font = .systemFont(ofSize: fontSize, weight: special ? .semibold : .regular)
             return outgoing
         }
         return makeButton(title, style: style, action: action)
