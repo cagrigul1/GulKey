@@ -2,3 +2,12 @@
 .swiftpm/
 build/
 xcuserdata/
+
+node_modules/
+.expo/
+credentials.json
+*.p8
+*.p12
+*.mobileprovision
+.env
+.env.*

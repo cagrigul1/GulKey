@@ -1,0 +1,32 @@
+{
+  "expo": {
+    "name": "GulKey",
+    "slug": "gulkey",
+    "owner": "gultechlabs",
+    "ios": {
+      "bundleIdentifier": "com.dildendile.translate",
+      "appleTeamId": "H5A6Q9MC2Q"
+    },
+    "extra": {
+      "eas": {
+        "build": {
+          "experimental": {
+            "ios": {
+              "appExtensions": [
+                {
+                  "targetName": "GulKeyKeyboard",
+                  "bundleIdentifier": "com.dildendile.translate.keyboard"
+                },
+                {
+                  "targetName": "GulKeyKeyboard",
+                  "bundleIdentifier": "com.dildendile.translate.keyboard"
+                }
+              ]
+            }
+          }
+        },
+        "projectId": "2466ceb9-bfa3-450d-b976-e3136f7477b8"
+      }
+    }
+  }
+}

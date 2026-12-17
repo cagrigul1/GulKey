@@ -1,0 +1,24 @@
+name: GulKey iOS preview
+
+on:
+  workflow_dispatch:
+    inputs:
+      destination:
+        type: choice
+        options:
+          - simulator
+          - internal
+        default: simulator
+
+jobs:
+  build:
+    type: build
+    image: macos-tahoe-26.5-xcode-26.6
+    params:
+      platform: ios
+      builder: xcode
+      distribution: ${{ inputs.destination }}
+      app_identifier: com.dildendile.translate
+      xcode_project_file: GulKey.xcodeproj
+      xcode_scheme: GulKey
+      xcode_configuration: Release
