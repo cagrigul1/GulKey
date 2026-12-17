@@ -1,6 +1,6 @@
 # GulKey
 
-iPhone ve iPad için Türkçe arayüzlü bir çeviri klavyesi. iOS 26 ve iPadOS 26 veya üzerini hedefler. Çeviri için Apple’ın cihaz içi Translation altyapısını ve yüksek doğruluk stratejisini kullanır. Apple Intelligence açık olan uyumlu cihazlarda yüksek doğruluk modeli, diğer cihazlarda geleneksel model devreye girer. Türkçeyle Farsça, Kurmancî ve Soranî arasında kişisel Gemini API anahtarıyla Gemini 3.5 Flash-Lite kullanır. Türkçe ↔ İngilizce ve Türkçe ↔ Rusça Apple’ın cihaz içi çevirisiyle çalışır.
+iPhone ve iPad için Türkçe arayüzlü bir çeviri klavyesi. iOS 26 ve iPadOS 26 veya üzerini hedefler. Çeviri için Apple’ın cihaz içi Translation altyapısını ve yüksek doğruluk stratejisini kullanır. iOS ve iPadOS 26.4 veya üzerinde yüksek doğruluk modu, cihaz desteklediğinde ve Apple Intelligence açık olduğunda kullanılır. Diğer durumlarda Apple’ın standart çevirisi devreye girer. Türkçeyle Farsça, Kurmancî ve Soranî arasında kişisel Gemini API anahtarıyla Gemini 3.5 Flash-Lite kullanır. Türkçe ↔ İngilizce ve Türkçe ↔ Rusça Apple’ın cihaz içi çevirisiyle çalışır.
 
 ## Windows ile Codemagic ve TestFlight
 

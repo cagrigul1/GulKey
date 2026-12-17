@@ -207,8 +207,10 @@ private struct SetupView: View {
         preparing = true
         if let current = configuration, current.source == source, current.target == target {
             configuration?.invalidate()
-        } else {
+        } else if #available(iOS 26.4, *) {
             configuration = .init(source: source, target: target, preferredStrategy: .highFidelity)
+        } else {
+            configuration = .init(source: source, target: target)
         }
     }
 }

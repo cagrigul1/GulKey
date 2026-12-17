@@ -23,8 +23,15 @@ enum Languages {
             ?? identifier(language)
     }
 
+    static func appleAvailability() -> LanguageAvailability {
+        if #available(iOS 26.4, *) {
+            return LanguageAvailability(preferredStrategy: .highFidelity)
+        }
+        return LanguageAvailability()
+    }
+
     static func supported() async -> [Locale.Language] {
-        let appleLanguages = await LanguageAvailability(preferredStrategy: .highFidelity).supportedLanguages
+        let appleLanguages = await appleAvailability().supportedLanguages
         var available = appleLanguages.isEmpty ? defaultChoices : appleLanguages
         for language in cloudChoices where !available.contains(where: { matches($0, language) }) {
             available.append(language)
@@ -66,10 +73,15 @@ enum KeyboardTranslationError: LocalizedError {
 func translateOnDevice(_ text: String, from source: Locale.Language, to target: Locale.Language) async throws -> String {
     if Languages.matches(source, target) { return text }
 
-    let availability = LanguageAvailability(preferredStrategy: .highFidelity)
+    let availability = Languages.appleAvailability()
     switch await availability.status(from: source, to: target) {
     case .installed:
-        let session = TranslationSession(installedSource: source, target: target, preferredStrategy: .highFidelity)
+        let session: TranslationSession
+        if #available(iOS 26.4, *) {
+            session = TranslationSession(installedSource: source, target: target, preferredStrategy: .highFidelity)
+        } else {
+            session = TranslationSession(installedSource: source, target: target)
+        }
         return try await session.translate(text).targetText
     case .supported:
         throw KeyboardTranslationError.downloadRequired
