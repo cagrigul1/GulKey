@@ -54,6 +54,7 @@ export async function translate(request, env, fetchProvider = fetch, timing = {}
   }
   const body = await readRequest(request);
   const { text, from, to, preferences = [], approvedTranslation } = body ?? {};
+  const detectAnySource = from === 'auto' && body?.detectAnySource === true;
   if (typeof text !== 'string' || !text.trim() || text.length > 2400 ||
       !(from === 'auto' || codes.includes(from)) || !codes.includes(to) ||
       (approvedTranslation !== undefined && (from === 'auto' || typeof approvedTranslation !== 'string' ||
@@ -74,13 +75,15 @@ export async function translate(request, env, fetchProvider = fetch, timing = {}
     'Avoid literal translations that sound anatomical or sexual unless the source has that meaning. For Russian освободиться in a scheduling context, use Turkish expressions such as işin bitmek, vaktin olmak, or müsait olmak.',
     'If the source does not specify someone’s gender, use natural gender-neutral wording in the target when possible.',
     'Use approved examples only for relevant phrasing. Preserve dates and negation without guessing.',
-    'For automatic input, detect one of the six supplied languages; return unknown if ambiguous or outside them.',
+    detectAnySource
+      ? 'Detect the source even if it is not among the listed languages. Return its lowercase ISO 639-1 or ISO 639-3 code. Use the supplied codes for Kurmanji and Sorani. For mixed text, translate all of it and return the dominant language, or mul if none dominates. Return unknown only if no language can be identified.'
+      : 'For automatic input, detect one of the six supplied languages; return unknown if ambiguous or outside them.',
     'Return the translated text with no labels and no explanations. If input is already in the target language, preserve it.',
   ].join(' ');
   const data = {
     from: from === 'auto' ? 'detect' : languageNames[from],
     to: languageNames[to],
-    supportedSourceLanguages: languageNames,
+    ...(detectAnySource ? { preferredLanguageCodes: languageNames } : { supportedSourceLanguages: languageNames }),
     text,
     preferences: [...preferences, ...(timing.examples?.(text, from, to) ?? [])].slice(0, 3),
   };
@@ -98,7 +101,9 @@ export async function translate(request, env, fetchProvider = fetch, timing = {}
         type: 'OBJECT', required: ['translation', 'sourceLanguage'],
         properties: {
           translation: { type: 'STRING' },
-          sourceLanguage: { type: 'STRING', enum: [...codes, 'unknown'] },
+          sourceLanguage: detectAnySource
+            ? { type: 'STRING' }
+            : { type: 'STRING', enum: [...codes, 'unknown'] },
         },
       },
     },
@@ -127,7 +132,10 @@ export async function translate(request, env, fetchProvider = fetch, timing = {}
       const raw = candidate.content?.parts?.find((part) => !part.thought && typeof part.text === 'string')?.text;
       const result = JSON.parse(raw ?? '');
       if (from === 'auto' && result.sourceLanguage === 'unknown') return { status: 422 };
-      if (!codes.includes(result.sourceLanguage) || typeof result.translation !== 'string' || !result.translation.trim()) {
+      const validSource = detectAnySource
+        ? typeof result.sourceLanguage === 'string' && /^[a-z]{2,3}$/.test(result.sourceLanguage)
+        : codes.includes(result.sourceLanguage);
+      if (!validSource || typeof result.translation !== 'string' || !result.translation.trim()) {
         return { status: 502 };
       }
       return { status: 200, body: {

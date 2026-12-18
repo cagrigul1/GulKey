@@ -19,16 +19,24 @@ enum TranslationPreferences {
         kSecAttrSynchronizable as String: false
     ]
 
-    static var automaticClipboard: Bool {
-        (try? read(account: "automatic-online-clipboard")) == "allowed"
+    private static let clipboardAccount = "automatic-online-clipboard"
+
+    static var clipboardConsentSession: String? {
+        guard let value = try? read(account: clipboardAccount),
+              value == "allowed" || UUID(uuidString: value) != nil else { return nil }
+        return value
     }
+
+    static var automaticClipboard: Bool { clipboardConsentSession != nil }
 
     static func setAutomaticClipboard(_ enabled: Bool) -> Bool {
         do {
             if enabled {
-                try save("allowed", account: "automatic-online-clipboard")
+                if clipboardConsentSession == nil {
+                    try save(UUID().uuidString, account: clipboardAccount)
+                }
             } else {
-                try remove(account: "automatic-online-clipboard")
+                try remove(account: clipboardAccount)
             }
             return true
         } catch {

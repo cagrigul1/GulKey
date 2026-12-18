@@ -54,6 +54,7 @@ struct CloudTranslation {
         let to: String
         let preferences: [Example]
         let approvedTranslation: String?
+        let detectAnySource: Bool?
     }
 
     enum Failure: LocalizedError, Equatable {
@@ -65,7 +66,7 @@ struct CloudTranslation {
             case .unavailable: return "Çeviri şu anda kullanılamıyor. Biraz sonra tekrar dene."
             case .connection: return "Çeviri servisine ulaşılamadı. İnternet bağlantını kontrol et."
             case .invalidText: return "Çevrilecek metin 2.400 karakteri geçmemeli."
-            case .unknownLanguage: return "Pano dili algılanamadı. Dili menüden seçip tekrar dene."
+            case .unknownLanguage: return "Metnin dili algılanamadı. Kaynak dili seçip tekrar dene."
             case .busy: return "Çeviri servisi yoğun. Biraz sonra tekrar dene."
             case .unsupportedPair: return "Bu dil çifti desteklenmiyor."
             }
@@ -105,7 +106,8 @@ struct CloudTranslation {
         request.httpBody = try JSONEncoder().encode(Request(
             text: text, from: from, to: to,
             preferences: approved == nil ? examples.map { .init(source: $0.source, translation: $0.translation) } : [],
-            approvedTranslation: approved?.translation
+            approvedTranslation: approved?.translation,
+            detectAnySource: from == "auto" ? true : nil
         ))
         let data: Data
         let response: URLResponse
@@ -125,12 +127,15 @@ struct CloudTranslation {
         default: throw Failure.unavailable
         }
         guard let result = try? JSONDecoder().decode(Result.self, from: data),
-              TranslationRoute.languageCodes.contains(result.sourceLanguage),
-              from == "auto" || result.sourceLanguage == from,
+              from == "auto" ? isDetectedLanguageCode(result.sourceLanguage) : result.sourceLanguage == from,
               !result.translation.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw Failure.unavailable
         }
         return result
+    }
+
+    private static func isDetectedLanguageCode(_ code: String) -> Bool {
+        (2...3).contains(code.utf8.count) && code.utf8.allSatisfy { (97...122).contains($0) }
     }
 }
 

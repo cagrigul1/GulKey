@@ -18,16 +18,12 @@ final class KeyboardViewController: UIInputViewController {
     private var previewHeight: NSLayoutConstraint?
     private let languageButton = UIButton(type: .system)
     private let optionsButton = UIButton(type: .system)
-    private let pasteControl: UIPasteControl = {
-        let configuration = UIPasteControl.Configuration()
-        configuration.displayMode = .iconOnly
-        return UIPasteControl(configuration: configuration)
-    }()
+    private let pasteButton = UIButton(type: .system)
     private let message = UITextView()
     private let insertButton = UIButton(type: .system)
     private let undoButton = UIButton(type: .system)
 
-    private var source = Languages.turkish
+    private var source: Locale.Language?
     private var target = Languages.english
     private var readingLanguage = Languages.turkish
     private var clipboardSourceLanguage: Locale.Language?
@@ -38,6 +34,8 @@ final class KeyboardViewController: UIInputViewController {
     private var pendingDraft: DraftReplacement.Plan?
     private var clipboardResult: String?
     private var clipboardUpdates = ClipboardTranslations()
+    private var clipboardSession: String?
+    private let clipboardCheckpointKey = "clipboardObservationCheckpoint"
     private var activeAutomaticTicket: ClipboardTranslations.Ticket?
     private var displayedAutomaticTicket: ClipboardTranslations.Ticket?
     private var clipboardDocument: UUID?
@@ -53,14 +51,14 @@ final class KeyboardViewController: UIInputViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        if let stored = preferences.string(forKey: "sourceLanguage") { source = .init(identifier: stored) }
+        if let stored = preferences.string(forKey: "draftSourceLanguage") { source = .init(identifier: stored) }
         if let stored = preferences.string(forKey: "targetLanguage") { target = .init(identifier: stored) }
         if let stored = preferences.string(forKey: "readingLanguage") { readingLanguage = .init(identifier: stored) }
         if let stored = preferences.string(forKey: "clipboardSourceLanguage") {
             clipboardSourceLanguage = .init(identifier: stored)
         }
         buildInterface()
-        source = languages.first { Languages.matches($0, source) } ?? Languages.turkish
+        if let selected = source { source = languages.first { Languages.matches($0, selected) } }
         target = languages.first { Languages.matches($0, target) } ?? Languages.english
         readingLanguage = languages.first { Languages.matches($0, readingLanguage) } ?? Languages.turkish
         if let selected = clipboardSourceLanguage {
@@ -151,19 +149,23 @@ final class KeyboardViewController: UIInputViewController {
         optionsButton.accessibilityLabel = "Pano ayarları"
         optionsButton.showsMenuAsPrimaryAction = true
 
-        pasteConfiguration = UIPasteConfiguration(forAccepting: NSString.self)
-        pasteControl.target = self
-        pasteControl.accessibilityLabel = "Panodan çevir"
+        var pasteStyle = UIButton.Configuration.tinted()
+        pasteStyle.image = UIImage(systemName: "document.on.clipboard")
+        configure(pasteButton, title: "", style: pasteStyle)
+        pasteButton.accessibilityLabel = "Panodan çevir"
+        pasteButton.addAction(UIAction { [weak self] _ in
+            self?.translatePasteboard()
+        }, for: .touchUpInside)
         let translate = makeButton("Çevir", style: .filled()) { [weak self] in self?.translateDraft() }
 
-        let controls: [UIView] = [languageButton, translate, pasteControl, optionsButton]
+        let controls: [UIView] = [languageButton, translate, pasteButton, optionsButton]
         for control in controls {
             toolbar.addArrangedSubview(control)
         }
         let barHeight = toolbar.heightAnchor.constraint(equalToConstant: CGFloat(keyLayout.toolbarHeight))
         toolbarHeight = barHeight
         barHeight.isActive = true
-        pasteControl.widthAnchor.constraint(equalToConstant: 49).isActive = true
+        pasteButton.widthAnchor.constraint(equalToConstant: 49).isActive = true
         optionsButton.widthAnchor.constraint(equalToConstant: 40).isActive = true
         languageButton.setContentHuggingPriority(.defaultLow, for: .horizontal)
         translate.setContentHuggingPriority(.defaultHigh, for: .horizontal)
@@ -222,18 +224,24 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func updateMenus() {
-        let from = source.languageCode?.identifier.uppercased() ?? "?"
+        let from = source?.languageCode?.identifier.uppercased() ?? "Oto"
         let to = target.languageCode?.identifier.uppercased() ?? "?"
         configure(languageButton, title: "\(from) → \(to)", style: .tinted())
-        languageButton.accessibilityValue = "\(Languages.name(source)) → \(Languages.name(target))"
+        let sourceName = source.map(Languages.name) ?? "Otomatik algıla"
+        languageButton.accessibilityValue = "\(sourceName) → \(Languages.name(target))"
         languageButton.menu = UIMenu(children: [
-            languageMenu("Yazdığın dil", current: source, isSource: true),
-            languageMenu("Gönderilecek mesajın dili", current: target, isSource: false),
-            clipboardSourceMenu(),
+            sourceLanguageMenu("Yazdığın dil", selected: source) { [weak self] language in
+                self?.source = language
+                self?.saveLanguagePair()
+            },
+            targetLanguageMenu(),
+            sourceLanguageMenu("Pano kaynak dili", selected: clipboardSourceLanguage) { [weak self] language in
+                self?.setClipboardSource(language)
+            },
             readingLanguageMenu(),
-            UIAction(title: "Dilleri değiştir", image: UIImage(systemName: "arrow.left.arrow.right")) { [weak self] _ in
-                guard let self else { return }
-                let previousSource = source
+            UIAction(title: "Dilleri değiştir", image: UIImage(systemName: "arrow.left.arrow.right"),
+                     attributes: source == nil ? .disabled : []) { [weak self] _ in
+                guard let self, let previousSource = source else { return }
                 source = target
                 target = previousSource
                 saveLanguagePair()
@@ -269,33 +277,29 @@ final class KeyboardViewController: UIInputViewController {
             updateMenus()
         })
         optionsButton.menu = UIMenu(children: actions)
-        pasteControl.isHidden = !hasFullAccess
     }
 
-    private func languageMenu(_ title: String, current: Locale.Language, isSource: Bool) -> UIMenu {
-        UIMenu(title: title, children: languages.map { language in
-            UIAction(title: Languages.name(language), state: Languages.matches(language, current) ? .on : .off) { [weak self] _ in
-                guard let self else { return }
-                if isSource {
-                    source = language
-                } else {
-                    target = language
-                }
-                saveLanguagePair()
+    private func targetLanguageMenu() -> UIMenu {
+        UIMenu(title: "Gönderilecek mesajın dili", children: languages.map { language in
+            UIAction(title: Languages.name(language), state: Languages.matches(language, target) ? .on : .off) { [weak self] _ in
+                self?.target = language
+                self?.saveLanguagePair()
             }
         })
     }
 
-    private func clipboardSourceMenu() -> UIMenu {
-        let automatic = UIAction(title: "Otomatik algıla", state: clipboardSourceLanguage == nil ? .on : .off) { [weak self] _ in
-            self?.setClipboardSource(nil)
+    private func sourceLanguageMenu(
+        _ title: String, selected: Locale.Language?, onSelect: @escaping (Locale.Language?) -> Void
+    ) -> UIMenu {
+        let automatic = UIAction(title: "Otomatik algıla", state: selected == nil ? .on : .off) { _ in
+            onSelect(nil)
         }
         let choices = languages.map { language in
-            UIAction(title: Languages.name(language), state: clipboardSourceLanguage == language ? .on : .off) { [weak self] _ in
-                self?.setClipboardSource(language)
+            UIAction(title: Languages.name(language), state: selected == language ? .on : .off) { _ in
+                onSelect(language)
             }
         }
-        return UIMenu(title: "Kopyalanan mesajın dili", children: [automatic] + choices)
+        return UIMenu(title: title, children: [automatic] + choices)
     }
 
     private func setClipboardSource(_ language: Locale.Language?) {
@@ -307,7 +311,7 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func readingLanguageMenu() -> UIMenu {
-        UIMenu(title: "Panodaki mesajı göster", children: languages.map { language in
+        UIMenu(title: "Pano çeviri dili", children: languages.map { language in
             UIAction(title: Languages.name(language), state: Languages.matches(language, readingLanguage) ? .on : .off) { [weak self] _ in
                 guard let self else { return }
                 readingLanguage = language
@@ -320,11 +324,12 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func saveLanguagePair() {
-        preferences.set(Languages.identifier(source), forKey: "sourceLanguage")
+        preferences.set(source.map(Languages.identifier), forKey: "draftSourceLanguage")
         preferences.set(Languages.identifier(target), forKey: "targetLanguage")
         cancelTranslation()
         updateMenus()
-        show("\(Languages.name(source)) → \(Languages.name(target))")
+        let sourceName = source.map(Languages.name) ?? "Otomatik algıla"
+        show("\(sourceName) → \(Languages.name(target))")
     }
 
     private func rebuildKeys() {
@@ -604,31 +609,31 @@ final class KeyboardViewController: UIInputViewController {
         }
     }
 
-    override func paste(itemProviders: [NSItemProvider]) {
-        guard correctionText == nil, hasFullAccess,
-              let provider = itemProviders.first(where: { $0.canLoadObject(ofClass: NSString.self) }) else {
-            show("Panoda çevrilecek metin yok.")
+    private func translatePasteboard() {
+        guard isKeyboardVisible, correctionText == nil else { return }
+        guard hasFullAccess else {
+            show("Panoyu kullanmak için Ayarlar’dan GulKey’e Tam Erişim ver.")
             return
         }
-        clipboardUpdates.reset(to: UIPasteboard.general.changeCount)
+
         cancelTranslation()
-        let id = UUID()
         let document = textDocumentProxy.documentIdentifier
-        requestID = id
-        show("Pano okunuyor…")
-        provider.loadObject(ofClass: NSString.self) { [weak self] string, _ in
-            Task { @MainActor [weak self] in
-                guard let self, self.requestID == id else { return }
-                self.requestID = nil
-                guard self.isKeyboardVisible, self.hasFullAccess,
-                      self.textDocumentProxy.documentIdentifier == document else { return }
-                guard let string = string as? NSString else {
-                    self.show("Panoda çevrilecek metin yok.")
-                    return
-                }
-                self.translateClipboard(string as String)
-            }
+        let pasteboard = UIPasteboard.general
+        // A tap requests the clipboard directly, even if UIKit hasn't identified text yet.
+        let text = ClipboardTranslations.firstText(in: pasteboard.strings)
+        guard isKeyboardVisible, hasFullAccess,
+              textDocumentProxy.documentIdentifier == document else { return }
+        guard let text else {
+            show("Pano metni okunamadı. iOS izin sorarsa izin ver veya GulKey kestirmesini kullan.")
+            return
         }
+        if let session = TranslationPreferences.clipboardConsentSession {
+            let revision = pasteboard.changeCount
+            clipboardSession = session
+            clipboardUpdates.reset(to: revision)
+            saveClipboardCheckpoint(revision)
+        }
+        translateClipboard(text)
     }
 
     private func toggleAutomaticClipboard() {
@@ -650,48 +655,77 @@ final class KeyboardViewController: UIInputViewController {
 
     private func watchClipboard() {
         clipboardTask?.cancel()
-        guard isKeyboardVisible, hasFullAccess, TranslationPreferences.automaticClipboard else { return }
-        clipboardUpdates.reset(to: UIPasteboard.general.changeCount)
+        clipboardSession = nil
+        guard isKeyboardVisible, hasFullAccess else { return }
+        primeClipboardObservation()
         clipboardTask = Task { [weak self] in
+            var delay = Duration.milliseconds(250)
             while !Task.isCancelled {
-                do { try await Task.sleep(for: .milliseconds(750)) } catch { return }
-                guard let self, isKeyboardVisible, hasFullAccess, TranslationPreferences.automaticClipboard else { return }
+                do { try await Task.sleep(for: delay) } catch { return }
+                guard let self, isKeyboardVisible else { return }
                 checkClipboard()
+                delay = .milliseconds(750)
             }
         }
     }
 
     private var canReadAutomaticClipboard: Bool {
-        isKeyboardVisible && hasFullAccess && viewIfLoaded?.window != nil && TranslationPreferences.automaticClipboard
+        isKeyboardVisible && hasFullAccess && viewIfLoaded?.window != nil
+    }
+
+    private func saveClipboardCheckpoint(_ revision: Int) {
+        guard let clipboardSession else { return }
+        preferences.set(["session": clipboardSession, "revision": revision], forKey: clipboardCheckpointKey)
+    }
+
+    private func primeClipboardObservation() {
+        guard let session = TranslationPreferences.clipboardConsentSession else {
+            clipboardSession = nil
+            return
+        }
+        guard clipboardSession != session else { return }
+        let saved = preferences.dictionary(forKey: clipboardCheckpointKey)
+        let checkpoint = saved?["session"] as? String == session ? saved?["revision"] as? Int : nil
+        clipboardSession = session
+        saveClipboardCheckpoint(clipboardUpdates.resume(current: UIPasteboard.general.changeCount,
+                                                        checkpoint: checkpoint))
     }
 
     private func checkClipboard() {
         guard canReadAutomaticClipboard else { return }
+        primeClipboardObservation()
+        guard clipboardSession != nil else { return }
         let pasteboard = UIPasteboard.general
+        let revision = pasteboard.changeCount
         let foregroundBusy = correctionText != nil || (requestID != nil && activeAutomaticTicket == nil)
-        guard let ticket = clipboardUpdates.next(revision: pasteboard.changeCount,
+        guard let ticket = clipboardUpdates.next(revision: revision,
                                                  document: textDocumentProxy.documentIdentifier,
                                                  enabled: true, foregroundBusy: foregroundBusy) else { return }
         if activeAutomaticTicket != nil { cancelTranslation() }
-        guard pasteboard.hasStrings else {
-            show("Panoda çevrilecek metin yok.")
+        let text = pasteboard.hasStrings ? ClipboardTranslations.firstText(in: pasteboard.strings) : nil
+        guard clipboardTicketIsCurrent(ticket) else {
+            clipboardUpdates.retry(ticket)
             return
         }
-        guard let text = pasteboard.string else {
-            show("Pano okunamadı. Pano simgesine dokunarak çevir.")
+        guard let text else {
+            if !clipboardUpdates.recordReadFailure(ticket) {
+                show("Pano okunamadı. Pano simgesine dokunarak çevir.")
+            }
             return
         }
         translateClipboard(text, automatic: ticket)
     }
 
     private func clipboardTicketIsCurrent(_ ticket: ClipboardTranslations.Ticket) -> Bool {
-        guard canReadAutomaticClipboard else { return false }
+        guard canReadAutomaticClipboard, let clipboardSession,
+              TranslationPreferences.clipboardConsentSession == clipboardSession else { return false }
         return ticket.isCurrent(revision: UIPasteboard.general.changeCount,
                                 document: textDocumentProxy.documentIdentifier, enabled: true)
     }
 
     private func translateClipboard(_ text: String, automatic: ClipboardTranslations.Ticket? = nil) {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            if let automatic { saveClipboardCheckpoint(automatic.revision) }
             show("Panoda çevrilecek metin yok.")
             return
         }
@@ -739,6 +773,7 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func offerCorrection(for text: String, to: String, result: CloudTranslation.Result) {
+        guard TranslationRoute.languageCodes.contains(result.sourceLanguage) else { return }
         lastCorrection = .init(from: result.sourceLanguage, to: to, source: text, translation: result.translation)
         updateMenus()
     }
@@ -809,6 +844,7 @@ final class KeyboardViewController: UIInputViewController {
                 let result = try await translateMessage(text, from: from, to: to, allowsCloudAccess: allowsCloudAccess)
                 guard !Task.isCancelled, let self, requestID == id else { return }
                 guard requestStillVisible(in: document, automatic: automatic) else {
+                    if let automatic { clipboardUpdates.retry(automatic) }
                     finishTranslation(.cancelled)
                     return
                 }
@@ -818,14 +854,17 @@ final class KeyboardViewController: UIInputViewController {
                     return
                 }
                 pendingDraft = nil
+                if let automatic { saveClipboardCheckpoint(automatic.revision) }
                 onSuccess(self, result)
                 finishTranslation(.succeeded)
             } catch {
                 guard !Task.isCancelled, let self, requestID == id else { return }
                 guard requestStillVisible(in: document, automatic: automatic) else {
+                    if let automatic { clipboardUpdates.retry(automatic) }
                     finishTranslation(.cancelled)
                     return
                 }
+                if let automatic { saveClipboardCheckpoint(automatic.revision) }
                 finishTranslation(.failed)
                 show(error.localizedDescription)
             }

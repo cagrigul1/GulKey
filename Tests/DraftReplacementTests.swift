@@ -148,6 +148,51 @@ final class DraftReplacementTests: XCTestCase {
         XCTAssertNil(gate.next(revision: 6, document: document, enabled: true, foregroundBusy: false))
     }
 
+    func testClipboardResumesAfterAnAppHidesAndRecreatesTheKeyboard() {
+        var reopened = ClipboardTranslations()
+        XCTAssertEqual(reopened.resume(current: 13, checkpoint: 12), 12)
+        XCTAssertEqual(reopened.next(revision: 13, document: document,
+                                     enabled: true, foregroundBusy: false)?.revision, 13)
+        XCTAssertNil(reopened.next(revision: 13, document: document, enabled: true, foregroundBusy: false))
+    }
+
+    func testClipboardDoesNotReadExistingContentOnFirstEnableOrAfterCounterReset() {
+        for checkpoint in [nil, 14] as [Int?] {
+            var reopened = ClipboardTranslations()
+            XCTAssertEqual(reopened.resume(current: 3, checkpoint: checkpoint), 3)
+            XCTAssertNil(reopened.next(revision: 3, document: document, enabled: true, foregroundBusy: false))
+        }
+    }
+
+    func testClipboardFindsTextAfterBlankItemsWithoutAlteringIt() {
+        XCTAssertEqual(ClipboardTranslations.firstText(in: ["", " \n", " Hello! ", "Later"]), " Hello! ")
+        XCTAssertNil(ClipboardTranslations.firstText(in: [" ", "\n"]))
+        XCTAssertNil(ClipboardTranslations.firstText(in: nil))
+    }
+
+    func testTemporarilyUnreadableClipboardRevisionCanBeRetried() throws {
+        var gate = ClipboardTranslations()
+        gate.reset(to: 4)
+        for expectedRetry in [true, true, false] {
+            let ticket = try XCTUnwrap(gate.next(revision: 5, document: document,
+                                                 enabled: true, foregroundBusy: false))
+            XCTAssertEqual(gate.recordReadFailure(ticket), expectedRetry)
+        }
+        XCTAssertNil(gate.next(revision: 5, document: document, enabled: true, foregroundBusy: false))
+        let newTicket = try XCTUnwrap(gate.next(revision: 6, document: document,
+                                                enabled: true, foregroundBusy: false))
+        XCTAssertTrue(gate.recordReadFailure(newTicket))
+    }
+
+    func testExpiredClipboardTicketCannotRequeueANewerRevision() throws {
+        var gate = ClipboardTranslations()
+        let original = try XCTUnwrap(gate.next(revision: 5, document: document,
+                                               enabled: true, foregroundBusy: false))
+        XCTAssertNotNil(gate.next(revision: 6, document: document, enabled: true, foregroundBusy: false))
+        gate.retry(original)
+        XCTAssertNil(gate.next(revision: 6, document: document, enabled: true, foregroundBusy: false))
+    }
+
     func testOnlyLatestClipboardResultInTheSameEnabledDocumentCanBeShown() throws {
         var gate = ClipboardTranslations()
         let early = try XCTUnwrap(gate.next(revision: 10, document: document, enabled: true, foregroundBusy: false))

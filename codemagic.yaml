@@ -6,15 +6,19 @@ workflows:
     integrations:
       app_store_connect: codemagic-ngfishing
     environment:
-      xcode: "26.5"
+      xcode: "26.6"
       groups:
         - gulkey_signing
+        - gulkey_runtime
       vars:
         APP_BUNDLE_ID: com.dildendile.translate
         KEYBOARD_BUNDLE_ID: com.dildendile.translate.keyboard
     scripts:
-      - name: Run Swift unit tests
-        script: swift test
+      - name: Run Swift and translation service tests
+        script: |
+          set -e
+          swift test
+          node --test src/server/translation.test.mjs
       - name: Prepare GulKey Ad Hoc signing
         script: |
           set -euo pipefail
@@ -67,13 +71,29 @@ workflows:
 
           keychain add-certificates
           xcode-project use-profiles --project GulKey.xcodeproj
+      - name: Configure GulKey preview service
+        script: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, re
+          from pathlib import Path
+
+          token = os.environ.get("GULKEY_PREVIEW_TOKEN", "").strip()
+          if re.fullmatch(r"[0-9a-f]{64}", token) is None:
+              raise SystemExit("Missing or invalid GulKey preview credential")
+          path = Path("Shared/Languages.swift")
+          source = path.read_text()
+          marker = "GULKEY_PREVIEW_TOKEN_PLACEHOLDER"
+          if source.count(marker) != 1:
+              raise SystemExit("Expected one GulKey preview credential marker")
+          path.write_text(source.replace(marker, token))
+          PY
       - name: Archive and export IPA
         script: |
           set -eu
           xcode-project build-ipa \
             --project GulKey.xcodeproj \
-            --scheme GulKey \
-            --archive-xcargs "CURRENT_PROJECT_VERSION=${PROJECT_BUILD_NUMBER:?}"
+            --scheme GulKey
     artifacts:
       - build/ios/ipa/*.ipa
       - /tmp/xcodebuild_logs/*.log
@@ -82,10 +102,13 @@ workflows:
     instance_type: mac_mini_m2
     max_build_duration: 25
     environment:
-      xcode: "26.5"
+      xcode: "26.6"
     scripts:
-      - name: Run Swift unit tests
-        script: swift test
+      - name: Run Swift and translation service tests
+        script: |
+          set -e
+          swift test
+          node --test src/server/translation.test.mjs
       - name: Compile the app and keyboard for iOS Simulator
         script: |
           set -eu

@@ -76,6 +76,20 @@ final class CloudTranslationTests: XCTestCase {
         XCTAssertEqual(translated.translation, "Call me when you’re free.")
     }
 
+    func testClipboardCanDetectJapaneseAndTranslateIntoPersian() async throws {
+        let endpoint = URL(string: "https://example.test/translate")!
+        let result = try await CloudTranslation.translate(
+            "明日会える？", from: "auto", to: "fa", endpoint: endpoint, token: "preview"
+        ) { request in
+            let body = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(request.httpBody)) as? [String: Any])
+            XCTAssertEqual(body["detectAnySource"] as? Bool, true)
+            XCTAssertEqual(body["to"] as? String, "fa")
+            let bytes = Data(#"{"translation":"فردا می‌بینمت؟","sourceLanguage":"ja"}"#.utf8)
+            return (bytes, HTTPURLResponse(url: endpoint, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        XCTAssertEqual(result.sourceLanguage, "ja")
+    }
+
     func testUnknownClipboardSourceFailsWithoutReturningAReplacement() async {
         let endpoint = URL(string: "https://example.test/translate")!
         do {

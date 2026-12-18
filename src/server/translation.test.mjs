@@ -33,6 +33,28 @@ test('sends the server credential only to Gemini and returns a structured result
   assert.deepEqual(await response.json(), { translation: 'How are you?', sourceLanguage: 'tr' });
 });
 
+test('detects languages outside the menu and preserves the selected destination', async () => {
+  const open = { text: '¿Tienes tiempo mañana?', from: 'auto', to: 'ru', detectAnySource: true };
+  const result = { translation: 'У тебя завтра есть время?', sourceLanguage: 'es' };
+  const response = await translate(request(open), env, async (_, config) => {
+    const body = JSON.parse(config.body);
+    assert.equal(JSON.parse(body.contents[0].parts[0].text).to, 'Russian');
+    assert.equal(body.generationConfig.responseSchema.properties.sourceLanguage.enum, undefined);
+    return answer(result);
+  });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), result);
+});
+
+test('keeps the original response schema for older clients', async () => {
+  const response = await translate(request({ ...input, from: 'auto' }), env, async (_, config) => {
+    const schema = JSON.parse(config.body).generationConfig.responseSchema;
+    assert.ok(schema.properties.sourceLanguage.enum.includes('unknown'));
+    return answer({ translation: 'Do you have time?', sourceLanguage: 'es' });
+  });
+  assert.equal(response.status, 502);
+});
+
 test('never sends a guessed translation or truncated result to the keyboard', async () => {
   const body = { text: '???', from: 'auto', to: 'tr' };
   const unknown = await translate(request(body), env, () => answer({ translation: '', sourceLanguage: 'unknown' }));

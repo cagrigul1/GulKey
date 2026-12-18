@@ -148,6 +148,10 @@ struct DraftReplacement {
 
 /// Tracks pasteboard revisions without storing copied text.
 struct ClipboardTranslations {
+    static func firstText(in items: [String]?) -> String? {
+        items?.first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    }
+
     struct Ticket: Equatable {
         let revision: Int
         let document: UUID
@@ -158,15 +162,41 @@ struct ClipboardTranslations {
     }
 
     private var observedRevision: Int?
+    private var unreadableRevision: Int?
+    private var readFailures = 0
 
     mutating func reset(to revision: Int) {
         observedRevision = revision
+        unreadableRevision = nil
+        readFailures = 0
+    }
+
+    mutating func resume(current: Int, checkpoint: Int?) -> Int {
+        // The pasteboard's change count resets after a reboot.
+        let baseline = checkpoint.flatMap { $0 <= current ? $0 : nil } ?? current
+        reset(to: baseline)
+        return baseline
     }
 
     mutating func next(revision: Int, document: UUID, enabled: Bool, foregroundBusy: Bool) -> Ticket? {
         guard enabled, !foregroundBusy, observedRevision != revision else { return nil }
         observedRevision = revision
         return Ticket(revision: revision, document: document)
+    }
+
+    mutating func retry(_ ticket: Ticket) {
+        if observedRevision == ticket.revision { observedRevision = nil }
+    }
+
+    mutating func recordReadFailure(_ ticket: Ticket) -> Bool {
+        if unreadableRevision != ticket.revision {
+            unreadableRevision = ticket.revision
+            readFailures = 0
+        }
+        readFailures += 1
+        guard readFailures < 3 else { return false }
+        retry(ticket)
+        return true
     }
 }
 

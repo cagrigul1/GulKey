@@ -9,7 +9,7 @@ struct GulKeyApp: App {
 
 private struct SetupView: View {
     @Environment(\.scenePhase) private var scenePhase
-    @State private var source = Languages.turkish
+    @State private var source: Locale.Language?
     @State private var target = Languages.english
     @State private var input = ""
     @State private var response: CloudTranslation.Result?
@@ -32,7 +32,12 @@ private struct SetupView: View {
                         .foregroundStyle(.secondary)
                 }
                 Section {
-                    Picker("Yazdığın dil", selection: $source) { languageChoices }
+                    Picker("Yazdığın dil", selection: $source) {
+                        Text("Otomatik algıla").tag(nil as Locale.Language?)
+                        ForEach(Languages.defaultChoices, id: \.self) { language in
+                            Text(Languages.name(language)).tag(Optional(language))
+                        }
+                    }
                     Picker("Çeviri dili", selection: $target) { languageChoices }
                     TextField("Çevrilecek mesaj", text: $input, axis: .vertical).lineLimit(2...5)
                     Button(pending == nil ? "Çevir" : "Çevriliyor…", action: translate)
@@ -62,6 +67,11 @@ private struct SetupView: View {
                     Text("Pano")
                 } footer: {
                     Text("GulKey klavyesi açıkken yeni pano metni, çeviri için çevrimiçi servise gönderilir. Açtığında iOS yapıştırma izni isteyebilir.")
+                }
+                Section("GulKey ile Çevir kestirmesi") {
+                    NavigationLink("Arkaya Dokun kurulumu") {
+                        ClipboardShortcutSetupView()
+                    }
                 }
                 Section {
                     if let latest = timings.first {
@@ -188,5 +198,24 @@ private struct SetupView: View {
         let saved = TranslationPreferences.remember(.init(from: response.sourceLanguage, to: Languages.code(target),
                                                             source: input, translation: value))
         status = saved ? "Tercihin kaydedildi." : "Tercihin kaydedilemedi."
+    }
+}
+
+private struct ClipboardShortcutSetupView: View {
+    var body: some View {
+        List {
+            Section("Kestirmeler") {
+                Text("Yeni bir kestirme oluştur ve adını GulKey ile Çevir koy.")
+                Text("Panoyu Al eylemini ekle.")
+                Text("GulKey ile Çevir eylemini ekle. Metin alanında Pano değişkenini kullan ve hedef dili seç.")
+                Text("Uyarı Göster eylemini ekle. Mesaj alanında GulKey ile Çevir sonucunu kullan.")
+                Link("Yeni kestirme oluştur", destination: URL(string: "shortcuts://create-shortcut")!)
+            }
+            Section("iPhone") {
+                Text("Ayarlar → Erişilebilirlik → Dokunma → Arkaya Dokun → Çift Dokunma → GulKey ile Çevir")
+                Text("Mesajı kopyala ve iPhone’un arkasına iki kez dokun. iOS pano erişimi isterse izin ver.")
+            }
+        }
+        .navigationTitle("Arkaya Dokun")
     }
 }
